@@ -82,6 +82,7 @@ from lab_ask_why.gpu_verifier import (
     calibrate_bilateral_conflict_threshold,
     compute_multitask_loss_numpy_ref,
     mine_scifact_multitask_examples,
+    pad_length_to_multiple,
     scifact_claim_to_polar_question,
 )
 from lab_ask_why.neural_verifier import (
@@ -195,6 +196,7 @@ __all__ = [
     "mine_scifact_multitask_examples",
     "normalize_biomedical_text",
     "normalize_veracity_label",
+    "pad_length_to_multiple",
     "probe_dataset_records",
     "probe_labbench_item",
     "probe_normalized_record",

@@ -11,10 +11,12 @@ SHA-256-verified public benchmarks (`SciFact dev`, `PubMedQA`, `ConflictBank`, `
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import socket
 import sys
 import time
@@ -57,10 +59,22 @@ from lab_ask_why.gpu_verifier import (  # noqa: E402
     assert_dataset_trainable,
 )
 from lab_ask_why.labbench_adapter import segment_protocol_sentences  # noqa: E402
-from lab_ask_why.metrics import hit_at, mean_reciprocal_rank, rank_scores  # noqa: E402
+from lab_ask_why.metrics import hit_at, macro_f1_score, mean_reciprocal_rank, rank_scores  # noqa: E402
 from lab_ask_why.neural_verifier import is_neural_backend_available  # noqa: E402
 
 DEFAULT_GPU_OUT = REPO_ROOT / "results" / "wave8_scifact_gpu_results.json"
+
+
+def _detect_cpu_model_name() -> str:
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.is_file():
+        try:
+            for line in cpuinfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.lower().startswith("model name") and ":" in line:
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+    return platform.processor() or platform.machine() or "unknown_cpu"
 
 
 def _load_benchmark_helpers() -> Any:
@@ -371,20 +385,13 @@ def _load_8_corpora(
     )
 
 
-def _evaluate_seed_across_8_corpora(
+def _prepare_8_corpora_sparse_cache(
     bench_mod: Any,
     sparse_verifier: FrontierHybridVerifier,
-    gpu_verifier: TrainedNeuralEpistemicVerifier,
     bundle: Mapping[str, Any],
-    *,
-    scifact_dev: Sequence[Mapping[str, Any]],
-    pubmedqa_domain_calib: bool = False,
 ) -> dict[str, Any]:
-    """Evaluate a trained `TrainedNeuralEpistemicVerifier` across all 8 corpora using exact repo definitions."""
-    # 1. SciFact dev
-    sf_neural = gpu_verifier.evaluate_scifact_split(scifact_dev, top_k=3, doc_top_m=5)
-
-    # 2. PubMedQA (3-way & binary, LONG_ANSWER withheld)
+    """Prepare normalized 8-corpus items and evaluate deterministic `BM25`/`Sparse` baselines once."""
+    # PubMedQA
     pqa_norm = [adapt_record("pubmedqa", r, purpose="eval") for r in bundle["pubmedqa"]]
     pqa_eval_items = [
         {
@@ -395,21 +402,15 @@ def _evaluate_seed_across_8_corpora(
         }
         for rec in pqa_norm
     ]
-    pqa_3way = bench_mod._evaluate_candidate_verification_records(
-        sparse_verifier,
-        pqa_eval_items,
-        eval_labels=STANCE_LABELS,
-        neural_verifier=gpu_verifier,
-    )
     pqa_yes_no = [it for it in pqa_eval_items if it["label"] in {"SUPPORT", "CONTRADICT"}]
-    pqa_binary = bench_mod._evaluate_candidate_verification_records(
-        sparse_verifier,
-        pqa_yes_no,
-        eval_labels=("SUPPORT", "CONTRADICT"),
-        neural_verifier=gpu_verifier,
+    pqa_3way_sparse = bench_mod._evaluate_candidate_verification_records(
+        sparse_verifier, pqa_eval_items, eval_labels=STANCE_LABELS, neural_verifier=None
+    )
+    pqa_bin_sparse = bench_mod._evaluate_candidate_verification_records(
+        sparse_verifier, pqa_yes_no, eval_labels=("SUPPORT", "CONTRADICT"), neural_verifier=None
     )
 
-    # 3. ConflictBank (`CB_qa` + matched single-passage negative controls + `CB_claim_evidence`)
+    # ConflictBank
     cb_pos_cases: list[tuple[str, list[str], Any]] = []
     cb_neg_cases: list[tuple[str, list[str], Any]] = []
     conflict_fields = (
@@ -437,34 +438,32 @@ def _evaluate_seed_across_8_corpora(
         rec_neg = adapt_record("conflictbank", neg_row, purpose="eval")
         cb_neg_cases.append((rec_neg.claim, [def_ev], rec_neg))
 
-    cb_conflict = bench_mod._evaluate_conflict_pair_with_negative_controls(
-        sparse_verifier,
-        cb_pos_cases,
-        cb_neg_cases,
-        neural_verifier=gpu_verifier,
+    cb_conflict_sparse = bench_mod._evaluate_conflict_pair_with_negative_controls(
+        sparse_verifier, cb_pos_cases, cb_neg_cases, neural_verifier=None
     )
     cb_paired_all = build_conflictbank_claim_evidence_pairs(
         bundle["conflictbank_claims"],
         include_cross_subject_contradictions=True,
         purpose="eval",
     )
-    cb_pairs_eval = bench_mod._evaluate_candidate_verification_records(
+    cb_pairs_items = [
+        {
+            "claim": r.claim,
+            "evidence_sents": r.evidence_sentences,
+            "title": r.title,
+            "label": canonicalize_stance_label(r.label),
+        }
+        for r in cb_paired_all
+        if r.label in {"SUPPORT", "CONTRADICT"}
+    ]
+    cb_pairs_sparse = bench_mod._evaluate_candidate_verification_records(
         sparse_verifier,
-        [
-            {
-                "claim": r.claim,
-                "evidence_sents": r.evidence_sentences,
-                "title": r.title,
-                "label": canonicalize_stance_label(r.label),
-            }
-            for r in cb_paired_all
-            if r.label in {"SUPPORT", "CONTRADICT"}
-        ],
+        cb_pairs_items,
         eval_labels=("SUPPORT", "CONTRADICT"),
-        neural_verifier=gpu_verifier,
+        neural_verifier=None,
     )
 
-    # 4. FaithEval-Inconsistent
+    # FaithEval-Inconsistent
     fe_pos_cases: list[tuple[str, list[str], Any]] = []
     fe_neg_cases: list[tuple[str, list[str], Any]] = []
     for row in bundle["faitheval"]:
@@ -491,34 +490,17 @@ def _evaluate_seed_across_8_corpora(
             rec_neg = adapt_record("faitheval_inconsistent", neg_row, purpose="eval")
             fe_neg_cases.append((rec_neg.claim, [only_a0[0]], rec_neg))
 
-    fe_conflict = bench_mod._evaluate_conflict_pair_with_negative_controls(
-        sparse_verifier,
-        fe_pos_cases,
-        fe_neg_cases,
-        neural_verifier=gpu_verifier,
+    fe_conflict_sparse = bench_mod._evaluate_conflict_pair_with_negative_controls(
+        sparse_verifier, fe_pos_cases, fe_neg_cases, neural_verifier=None
     )
 
-    # 5. CLAIMCHECK
+    # CLAIMCHECK
     cc_pairs_for_ir: list[dict[str, Any]] = []
     cc_bm25_ranks: list[list[int]] = []
     cc_hyb_ranks: list[list[int]] = []
-    cc_neu_ranks: list[list[int]] = []
+    cc_pooled_items: list[dict[str, Any]] = []
     cc_verif_items: list[dict[str, Any]] = []
-
-    cc_items = bundle["claimcheck"]
-    if cc_items:
-        gpu_verifier.prewarm_candidate_items(
-            [
-                {
-                    "claim": it["claim"],
-                    "evidence_sents": [*it["abstract_sents"], *it["critique_sents"]],
-                    "title": str(it.get("title", "")),
-                }
-                for it in cc_items
-            ],
-            nli_top_s=24,
-        )
-    for item in cc_items:
+    for item in bundle["claimcheck"]:
         crit_sents = list(item["critique_sents"])
         abs_sents = list(item["abstract_sents"])
         pooled = [*abs_sents, *crit_sents]
@@ -532,10 +514,13 @@ def _evaluate_seed_across_8_corpora(
             item["claim"], pooled, title=str(item.get("title", "")), top_k=len(pooled)
         )
         cc_hyb_ranks.append(pred_pool.top_rationale_indices)
-        n_pool = gpu_verifier.verify_candidate_sentences(
-            item["claim"], pooled, title=str(item.get("title", "")), top_k=len(pooled)
+        cc_pooled_items.append(
+            {
+                "claim": item["claim"],
+                "evidence_sents": pooled,
+                "title": str(item.get("title", "")),
+            }
         )
-        cc_neu_ranks.append(n_pool.top_rationale_indices)
         cc_verif_items.append(
             {
                 "claim": item["claim"],
@@ -544,31 +529,17 @@ def _evaluate_seed_across_8_corpora(
                 "label": item["label"],
             }
         )
-
-    cc_stance = bench_mod._evaluate_candidate_verification_records(
-        sparse_verifier,
-        cc_verif_items,
-        eval_labels=STANCE_LABELS,
-        neural_verifier=gpu_verifier,
-    )
-    cc_ir = {
-        "n_pairs": len(cc_pairs_for_ir),
-        "bm25_hit@1": hit_at(cc_bm25_ranks, cc_pairs_for_ir, 1),
-        "hybrid_reranker_hit@1": hit_at(cc_hyb_ranks, cc_pairs_for_ir, 1),
-        "neural_nli_hit@1": hit_at(cc_neu_ranks, cc_pairs_for_ir, 1),
-        "neural_nli_hit@3": hit_at(cc_neu_ranks, cc_pairs_for_ir, 3),
-        "neural_nli_mrr": mean_reciprocal_rank(cc_neu_ranks, cc_pairs_for_ir),
-    }
-
-    # 6. SciVer
-    sv_eval = bench_mod._evaluate_candidate_verification_records(
-        sparse_verifier,
-        bundle["sciver"],
-        eval_labels=("SUPPORT", "CONTRADICT"),
-        neural_verifier=gpu_verifier,
+    cc_stance_sparse = bench_mod._evaluate_candidate_verification_records(
+        sparse_verifier, cc_verif_items, eval_labels=STANCE_LABELS, neural_verifier=None
     )
 
-    # 7. ChemBench (`eval_only=True` verified)
+    # SciVer
+    sv_items = list(bundle["sciver"])
+    sv_sparse = bench_mod._evaluate_candidate_verification_records(
+        sparse_verifier, sv_items, eval_labels=("SUPPORT", "CONTRADICT"), neural_verifier=None
+    )
+
+    # ChemBench (`eval_only=True` verified)
     chem_mcq_items: list[dict[str, Any]] = []
     for r in bundle["chembench"]:
         _ = adapt_record("chembench", r, purpose="eval")
@@ -607,14 +578,14 @@ def _evaluate_seed_across_8_corpora(
                     "sentences": sents,
                 }
             )
-    chem_eval = bench_mod._evaluate_mcq_rationale_discrimination(
+    chem_sparse = bench_mod._evaluate_mcq_rationale_discrimination(
         sparse_verifier,
         chem_mcq_items,
         evaluation_mode="option string matching against task text",
-        neural_verifier=gpu_verifier,
+        neural_verifier=None,
     )
 
-    # 8. LitQA2 (`eval_only=True` verified)
+    # LitQA2 (`eval_only=True` verified)
     lq_mcq_items: list[dict[str, Any]] = []
     for r in bundle["litqa2"]:
         _ = adapt_record("litqa2", r, purpose="eval")
@@ -633,11 +604,269 @@ def _evaluate_seed_across_8_corpora(
                     "sentences": sents,
                 }
             )
-    lq_eval = bench_mod._evaluate_mcq_rationale_discrimination(
+    lq_sparse = bench_mod._evaluate_mcq_rationale_discrimination(
         sparse_verifier,
         lq_mcq_items,
         evaluation_mode="with gold passage",
-        neural_verifier=gpu_verifier,
+        neural_verifier=None,
+    )
+
+    return {
+        "pqa_eval_items": pqa_eval_items,
+        "pqa_yes_no": pqa_yes_no,
+        "pqa_3way_sparse": pqa_3way_sparse,
+        "pqa_bin_sparse": pqa_bin_sparse,
+        "cb_pos_cases": cb_pos_cases,
+        "cb_neg_cases": cb_neg_cases,
+        "cb_conflict_sparse": cb_conflict_sparse,
+        "cb_pairs_items": cb_pairs_items,
+        "cb_pairs_sparse": cb_pairs_sparse,
+        "fe_pos_cases": fe_pos_cases,
+        "fe_neg_cases": fe_neg_cases,
+        "fe_conflict_sparse": fe_conflict_sparse,
+        "cc_pairs_for_ir": cc_pairs_for_ir,
+        "cc_bm25_count": len(cc_bm25_ranks),
+        "cc_bm25_hit1": hit_at(cc_bm25_ranks, cc_pairs_for_ir, 1),
+        "cc_hyb_hit1": hit_at(cc_hyb_ranks, cc_pairs_for_ir, 1),
+        "cc_pooled_items": cc_pooled_items,
+        "cc_verif_items": cc_verif_items,
+        "cc_stance_sparse": cc_stance_sparse,
+        "sv_items": sv_items,
+        "sv_sparse": sv_sparse,
+        "chem_mcq_items": chem_mcq_items,
+        "chem_sparse": chem_sparse,
+        "lq_mcq_items": lq_mcq_items,
+        "lq_sparse": lq_sparse,
+    }
+
+
+def _merge_neural_candidate_eval(
+    bench_mod: Any,
+    sparse_base: Mapping[str, Any],
+    gpu_verifier: TrainedNeuralEpistemicVerifier,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    eval_labels: Sequence[str] = STANCE_LABELS,
+) -> dict[str, Any]:
+    out = copy.deepcopy(dict(sparse_base))
+    if items:
+        gpu_verifier.prewarm_candidate_items(items, nli_top_s=gpu_verifier.default_nli_top_s)
+    y_true: list[str] = []
+    y_neural: list[str] = []
+    n_covered: list[bool] = []
+    n_set_sizes: list[int] = []
+    n_by_cls: dict[str, list[bool]] = {lab: [] for lab in eval_labels}
+    is_bin = len(eval_labels) == 2 and set(eval_labels) == {"SUPPORT", "CONTRADICT"}
+
+    for it in items:
+        claim = str(it["claim"])
+        sents = list(it["evidence_sents"])
+        title = str(it.get("title", ""))
+        gold = canonicalize_stance_label(it["label"])
+        y_true.append(gold)
+        n_pred = gpu_verifier.verify_candidate_sentences(claim, sents, title=title, top_k=3)
+        if is_bin:
+            np_sup = float(n_pred.probabilities["SUPPORT"])
+            np_con = float(n_pred.probabilities["CONTRADICT"])
+            y_neural.append("CONTRADICT" if np_con > np_sup else "SUPPORT")
+        else:
+            y_neural.append(n_pred.predicted_label)
+        nc = gold in n_pred.conformal_set
+        n_covered.append(nc)
+        if gold in n_by_cls:
+            n_by_cls[gold].append(nc)
+        n_set_sizes.append(len(n_pred.conformal_set))
+
+    n_stats = bench_mod._pack_conformal_stats(n_covered, n_set_sizes, n_by_cls, eval_labels)
+    out.update(
+        {
+            "neural_nli_macro_f1": macro_f1_score(y_true, y_neural, labels=eval_labels),
+            "neural_nli_accuracy": (
+                float(np.mean([yt == yp for yt, yp in zip(y_true, y_neural)]))
+                if y_true
+                else float("nan")
+            ),
+            "neural_conformal_coverage_90": n_stats["conformal_coverage_90"],
+            "neural_conformal_coverage_wilson_95_ci": n_stats["conformal_coverage_wilson_95_ci"],
+            "neural_conformal_avg_set_size_90": n_stats["conformal_avg_set_size_90"],
+            "neural_conformal_single_label_rate_90": n_stats["conformal_single_label_rate_90"],
+            "neural_conformal_coverage_by_class_90": n_stats["conformal_coverage_by_class_90"],
+            "neural_conformal_coverage_by_class_detail_90": n_stats[
+                "conformal_coverage_by_class_detail_90"
+            ],
+        }
+    )
+    return out
+
+
+def _merge_neural_conflict_eval(
+    bench_mod: Any,
+    sparse_base: Mapping[str, Any],
+    gpu_verifier: TrainedNeuralEpistemicVerifier,
+    pos_cases: Sequence[tuple[str, list[str], Any]],
+    neg_cases: Sequence[tuple[str, list[str], Any]],
+) -> dict[str, Any]:
+    out = copy.deepcopy(dict(sparse_base))
+    gpu_verifier.prewarm_conflict_cases([*pos_cases, *neg_cases])
+    neu_pos, neu_neg = [], []
+    neu_pos_sc, neu_neg_sc = [], []
+    for claim, passages, _ in pos_cases:
+        n_res = gpu_verifier.score_bilateral_conflict(claim, passages)
+        neu_pos.append(bool(n_res["is_conflict"]))
+        neu_pos_sc.append(float(n_res["conflict_score"]))
+    for claim, passages, _ in neg_cases:
+        n_res = gpu_verifier.score_bilateral_conflict(claim, passages)
+        neu_neg.append(bool(n_res["is_conflict"]))
+        neu_neg_sc.append(float(n_res["conflict_score"]))
+    out["neural_nli_bilateral"] = bench_mod._pack_conflict_control_metrics(
+        neu_pos, neu_neg, neu_pos_sc, neu_neg_sc
+    )
+    return out
+
+
+def _merge_neural_mcq_eval(
+    bench_mod: Any,
+    sparse_base: Mapping[str, Any],
+    gpu_verifier: TrainedNeuralEpistemicVerifier,
+    mcq_items: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    out = copy.deepcopy(dict(sparse_base))
+    if mcq_items:
+        gpu_verifier.prewarm_mcq_items(mcq_items)
+    neural_wins: list[float] = []
+    neural_rr: list[float] = []
+    for item in mcq_items:
+        q = str(item["question"]).strip()
+        ideal = str(item["ideal"]).strip()
+        distractors = [str(d).strip() for d in item["distractors"] if str(d).strip()]
+        sents = [str(s).strip() for s in item["sentences"] if str(s).strip()]
+        if not q or not ideal or not distractors or not sents:
+            continue
+        options = [ideal, *distractors]
+        n_scores = gpu_verifier.score_mcq_options(q, options, sents)
+        n_h1, n_rr_val = bench_mod._tie_aware_hit1_and_rr(n_scores)
+        neural_wins.append(n_h1)
+        neural_rr.append(n_rr_val)
+    out["neural_nli_option_hit@1"] = float(np.mean(neural_wins)) if neural_wins else float("nan")
+    out["neural_nli_option_mrr"] = float(np.mean(neural_rr)) if neural_rr else float("nan")
+    return out
+
+
+def _evaluate_seed_across_8_corpora(
+    bench_mod: Any,
+    sparse_verifier: FrontierHybridVerifier,
+    gpu_verifier: TrainedNeuralEpistemicVerifier,
+    bundle: Mapping[str, Any],
+    *,
+    scifact_dev: Sequence[Mapping[str, Any]],
+    pubmedqa_domain_calib: bool = False,
+    prepared_8c: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate a trained `TrainedNeuralEpistemicVerifier` across all 8 corpora with single-pass deduplication."""
+    p8 = (
+        dict(prepared_8c)
+        if prepared_8c is not None
+        else _prepare_8_corpora_sparse_cache(bench_mod, sparse_verifier, bundle)
+    )
+    gpu_verifier.reset_pair_scoring_stats(clear_cache=True)
+
+    # 1. SciFact dev (Wave-A + Wave-B single-pass deduplication across Official F1, Oracle, Stance, Conformal)
+    sf_neural = gpu_verifier.evaluate_scifact_split(scifact_dev, top_k=3, doc_top_m=5)
+
+    # 2. PubMedQA (3-way prewarms once -> binary & domain-calib hit 100% deduplicated pair cache!)
+    pqa_3way = _merge_neural_candidate_eval(
+        bench_mod,
+        p8["pqa_3way_sparse"],
+        gpu_verifier,
+        p8["pqa_eval_items"],
+        eval_labels=STANCE_LABELS,
+    )
+    pqa_binary = _merge_neural_candidate_eval(
+        bench_mod,
+        p8["pqa_bin_sparse"],
+        gpu_verifier,
+        p8["pqa_yes_no"],
+        eval_labels=("SUPPORT", "CONTRADICT"),
+    )
+
+    # 3. ConflictBank (`CB_qa` + matched single-passage negative controls + `CB_claim_evidence`)
+    cb_conflict = _merge_neural_conflict_eval(
+        bench_mod,
+        p8["cb_conflict_sparse"],
+        gpu_verifier,
+        p8["cb_pos_cases"],
+        p8["cb_neg_cases"],
+    )
+    cb_pairs_eval = _merge_neural_candidate_eval(
+        bench_mod,
+        p8["cb_pairs_sparse"],
+        gpu_verifier,
+        p8["cb_pairs_items"],
+        eval_labels=("SUPPORT", "CONTRADICT"),
+    )
+
+    # 4. FaithEval-Inconsistent
+    fe_conflict = _merge_neural_conflict_eval(
+        bench_mod,
+        p8["fe_conflict_sparse"],
+        gpu_verifier,
+        p8["fe_pos_cases"],
+        p8["fe_neg_cases"],
+    )
+
+    # 5. CLAIMCHECK (pooled prewarm deduplicates sentence pairs shared with stance verification!)
+    cc_pooled_items = p8["cc_pooled_items"]
+    if cc_pooled_items:
+        gpu_verifier.prewarm_candidate_items(cc_pooled_items, nli_top_s=24)
+    cc_neu_ranks: list[list[int]] = []
+    for it_p in cc_pooled_items:
+        n_pool = gpu_verifier.verify_candidate_sentences(
+            it_p["claim"],
+            it_p["evidence_sents"],
+            title=str(it_p.get("title", "")),
+            top_k=len(it_p["evidence_sents"]),
+        )
+        cc_neu_ranks.append(n_pool.top_rationale_indices)
+    cc_stance = _merge_neural_candidate_eval(
+        bench_mod,
+        p8["cc_stance_sparse"],
+        gpu_verifier,
+        p8["cc_verif_items"],
+        eval_labels=STANCE_LABELS,
+    )
+    cc_pairs_for_ir = p8["cc_pairs_for_ir"]
+    cc_ir = {
+        "n_pairs": len(cc_pairs_for_ir),
+        "bm25_hit@1": p8["cc_bm25_hit1"],
+        "hybrid_reranker_hit@1": p8["cc_hyb_hit1"],
+        "neural_nli_hit@1": hit_at(cc_neu_ranks, cc_pairs_for_ir, 1),
+        "neural_nli_hit@3": hit_at(cc_neu_ranks, cc_pairs_for_ir, 3),
+        "neural_nli_mrr": mean_reciprocal_rank(cc_neu_ranks, cc_pairs_for_ir),
+    }
+
+    # 6. SciVer
+    sv_eval = _merge_neural_candidate_eval(
+        bench_mod,
+        p8["sv_sparse"],
+        gpu_verifier,
+        p8["sv_items"],
+        eval_labels=("SUPPORT", "CONTRADICT"),
+    )
+
+    # 7. ChemBench (`eval_only=True` verified)
+    chem_eval = _merge_neural_mcq_eval(
+        bench_mod,
+        p8["chem_sparse"],
+        gpu_verifier,
+        p8["chem_mcq_items"],
+    )
+
+    # 8. LitQA2 (`eval_only=True` verified)
+    lq_eval = _merge_neural_mcq_eval(
+        bench_mod,
+        p8["lq_sparse"],
+        gpu_verifier,
+        p8["lq_mcq_items"],
     )
 
     out_seed: dict[str, Any] = {
@@ -671,11 +900,12 @@ def _evaluate_seed_across_8_corpora(
     if pubmedqa_domain_calib:
         out_seed["pubmedqa_domain_calibrated_mit_split"] = (
             gpu_verifier.evaluate_pubmedqa_domain_calibrated_split(
-                pqa_eval_items,
+                p8["pqa_eval_items"],
                 calib_fraction=0.50,
                 seed=2026 + int(gpu_verifier.seed),
             )
         )
+    out_seed["eight_corpus_pair_telemetry"] = gpu_verifier.get_pair_scoring_telemetry()
     return out_seed
 
 
@@ -775,6 +1005,8 @@ def run_gpu_training_and_benchmarks(
     backbone_mode: str = "pretrained",
     device: str | None = None,
     require_cuda: bool = False,
+    compile_gpu: bool = False,
+    benchmark_squeeze: bool = True,
     pubmedqa_domain_calib: bool = False,
     biencoder_model: str = DEFAULT_BIENCODER_MODEL,
     nli_model: str = DEFAULT_NLI_MODEL,
@@ -790,6 +1022,8 @@ def run_gpu_training_and_benchmarks(
     torch_ver = None
     cuda_ver = None
     gpu_name = None
+    cpu_threads = 1
+    cpu_model = _detect_cpu_model_name()
     resolved_device = device or "cpu"
 
     if resolved_mode != "tiny_numpy":
@@ -806,6 +1040,10 @@ def run_gpu_training_and_benchmarks(
             raise RuntimeError("--require-cuda set, but torch.cuda.is_available() is False!")
         if device is None:
             resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
+        omp_env = os.environ.get("OMP_NUM_THREADS")
+        if omp_env and omp_env.isdigit() and resolved_device == "cpu":
+            torch.set_num_threads(max(1, int(omp_env)))
+        cpu_threads = int(torch.get_num_threads())
         if resolved_device.startswith("cuda") and torch.cuda.is_available():
             gpu_name = str(torch.cuda.get_device_name(0))
             torch.cuda.reset_peak_memory_stats()
@@ -905,6 +1143,14 @@ def run_gpu_training_and_benchmarks(
     sparse_scifact_dev = sparse_verifier.evaluate_scifact_split(
         scifact_dev, top_k=3, doc_top_m=5
     )
+    prepared_8c = _prepare_8_corpora_sparse_cache(bench_mod, sparse_verifier, eval_bundle)
+    if not smoke:
+        print(
+            f"[R01][t={time.perf_counter() - t_wall_start:.1f}s] Sparse baselines & 8-corpus cache ready "
+            f"(device={resolved_device}, cpu_threads={cpu_threads})",
+            file=sys.stderr,
+            flush=True,
+        )
 
     emb_cache = (
         (data_root / "open_benchmarks" / ".neural_cache")
@@ -915,8 +1161,9 @@ def run_gpu_training_and_benchmarks(
     per_seed_results: dict[str, Any] = {}
     per_seed_headlines: list[dict[str, float]] = []
     max_vram_across_seeds = 0.0
+    squeeze_benchmark_receipt: dict[str, Any] | None = None
 
-    for seed in active_seeds:
+    for seed_pos, seed in enumerate(active_seeds):
         gpu_verifier = TrainedNeuralEpistemicVerifier.fit_on_scifact_train(
             scifact_corpus,
             scifact_train,
@@ -936,10 +1183,18 @@ def run_gpu_training_and_benchmarks(
             lr_backbone=lr_backbone,
             lr_heads=lr_heads,
             batch_size=batch_size,
+            compile_gpu=bool(compile_gpu),
             max_steps=max_steps,
             embedding_cache_dir=emb_cache,
             local_files_only=offline,
         )
+        if seed_pos == 0 and benchmark_squeeze:
+            squeeze_benchmark_receipt = gpu_verifier.benchmark_scifact_squeeze(
+                scifact_dev,
+                top_k=3,
+                doc_top_m=5,
+            )
+
         seed_eval = _evaluate_seed_across_8_corpora(
             bench_mod,
             sparse_verifier,
@@ -947,6 +1202,7 @@ def run_gpu_training_and_benchmarks(
             eval_bundle,
             scifact_dev=scifact_dev,
             pubmedqa_domain_calib=pubmedqa_domain_calib,
+            prepared_8c=prepared_8c,
         )
         if resolved_mode != "tiny_numpy" and is_neural_backend_available():
             import torch
@@ -960,12 +1216,22 @@ def run_gpu_training_and_benchmarks(
         seed_eval["headline_metrics"] = headlines
         per_seed_headlines.append(headlines)
         per_seed_results[f"seed_{seed}"] = seed_eval
+        if not smoke:
+            print(
+                f"[R01][t={time.perf_counter() - t_wall_start:.1f}s] Completed seed={seed} "
+                f"(SciFact Hit@1={headlines['scifact_dev_oracle_hit1']:.3f}, "
+                f"3wayF1={headlines['scifact_dev_stance_3way_macro_f1']:.3f}, "
+                f"PQA3wayAcc={headlines['pubmedqa_3way_accuracy']:.3f}, "
+                f"CB_qa BalAcc={headlines['conflictbank_cb_qa_balanced_acc']:.3f} FPR={headlines['conflictbank_cb_qa_neg_ctrl_fpr']:.3f})",
+                file=sys.stderr,
+                flush=True,
+            )
 
     wall_time_s = round(time.perf_counter() - t_wall_start, 3)
     peak_rss_mb = round(float(bench_mod.measure_peak_rss_mb()), 2)
     agg_summary = _summarize_across_seeds(per_seed_headlines)
 
-    return {
+    report_out: dict[str, Any] = {
         "schema_version": "lab-ask-why-wave8-scifact-gpu/v1",
         "data_source": data_source,
         "is_smoke": bool(smoke),
@@ -974,6 +1240,15 @@ def run_gpu_training_and_benchmarks(
         "nli_model": nli_model,
         "device": resolved_device,
         "gpu_name": gpu_name,
+        "cpu_model": cpu_model,
+        "cpu_threads": cpu_threads,
+        "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
+        "mkl_num_threads": os.environ.get("MKL_NUM_THREADS"),
+        "sdpa_enabled": bool(resolved_mode != "tiny_numpy"),
+        "compile_gpu_requested": bool(compile_gpu),
+        "dynamic_length_sorted_batching": True,
+        "pad_to_multiple_of": 8,
+        "single_pass_pair_dedup_cache": True,
         "torch_version": torch_ver,
         "cuda_version": cuda_ver,
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -1000,13 +1275,17 @@ def run_gpu_training_and_benchmarks(
         "summary_mean_std": agg_summary,
         "per_seed": per_seed_results,
     }
+    if squeeze_benchmark_receipt is not None:
+        report_out["squeeze_benchmark"] = squeeze_benchmark_receipt
+    return report_out
 
 
 def format_gpu_cli_summary(report: Mapping[str, Any]) -> str:
     tag = f"[data_source={report['data_source']}][device={report['device']}][smoke={report['is_smoke']}]"
     s = report["summary_mean_std"]
+    hw_str = report.get("gpu_name") or f"CPU ({report.get('cpu_model', 'host')}, {report.get('cpu_threads', 1)}t)"
     lines = [
-        f"{tag} lab-ask-why Wave 8 Joint Cross-Encoder GPU Suite | gpu={report.get('gpu_name') or 'CPU'} | slurm={report.get('slurm_job_id') or 'local'} | seeds={report['seeds']} | wall={report['wall_time_s']:.1f}s | vram={report['peak_vram_mb']:.1f}MB",
+        f"{tag} lab-ask-why Wave 8 Joint Cross-Encoder Suite | hw={hw_str} | slurm={report.get('slurm_job_id') or 'local'} | seeds={report['seeds']} | wall={report['wall_time_s']:.1f}s | vram={report['peak_vram_mb']:.1f}MB | rss={report['peak_rss_mb']:.1f}MB",
         f"{tag} SciFact dev Rationale: Hit@1={s['scifact_dev_oracle_hit1']['formatted']} | Hit@3={s['scifact_dev_oracle_hit3']['formatted']} | MRR={s['scifact_dev_oracle_mrr']['formatted']} | doc_rec@5={s['scifact_dev_doc_recall5']['formatted']}",
         f"{tag} SciFact dev Official & Stance: AbsLblF1={s['scifact_dev_official_abstract_label_f1']['formatted']} | SentLblF1={s['scifact_dev_official_sentence_label_f1']['formatted']} | 3wayAcc={s['scifact_dev_stance_3way_accuracy']['formatted']} | 3wayF1={s['scifact_dev_stance_3way_macro_f1']['formatted']} | cov@90={s['scifact_dev_conformal_coverage_90']['formatted']}",
         f"{tag} PubMedQA & Conflict: PQA3wayAcc={s['pubmedqa_3way_accuracy']['formatted']} | PQABinF1={s['pubmedqa_binary_macro_f1']['formatted']} | CB_qa BalAcc={s['conflictbank_cb_qa_balanced_acc']['formatted']} (TPR={s['conflictbank_cb_qa_tpr']['formatted']}, FPR={s['conflictbank_cb_qa_neg_ctrl_fpr']['formatted']}) | FaithEval BalAcc={s['faitheval_balanced_acc']['formatted']}",
@@ -1015,6 +1294,19 @@ def format_gpu_cli_summary(report: Mapping[str, Any]) -> str:
     if "pubmedqa_domain_calib_test_accuracy" in s:
         lines.append(
             f"{tag} PubMedQA MIT Domain-Calibrated Split: Acc={s['pubmedqa_domain_calib_test_accuracy']['formatted']} | MacroF1={s['pubmedqa_domain_calib_test_macro_f1']['formatted']}"
+        )
+    sq = report.get("squeeze_benchmark")
+    if isinstance(sq, Mapping) and "speedup_summary" in sq:
+        b = sq["before_unsqueezed"]
+        a = sq["after_r01_squeezed"]
+        sp = sq["speedup_summary"]
+        lines.append(
+            f"{tag} R01 Squeeze Receipt (n={sq['n_claims_benchmarked']} claims): "
+            f"eff_pairs/s {b['effective_eval_pairs_per_sec']:.1f} -> {a['effective_eval_pairs_per_sec']:.1f} ({sp['effective_pairs_per_sec_speedup_x']:.2f}x) | "
+            f"kernel_pairs/s {b['raw_kernel_pairs_per_sec']:.1f} -> {a['raw_kernel_pairs_per_sec']:.1f} ({sp['raw_kernel_pairs_per_sec_speedup_x']:.2f}x) | "
+            f"ms/claim {b['ms_per_claim']:.1f} -> {a['ms_per_claim']:.1f} ({sp['eval_wall_speedup_x']:.2f}x) | "
+            f"peak_act_MB {b['peak_activation_or_vram_mb']:.1f} -> {a['peak_activation_or_vram_mb']:.1f} | "
+            f"exact_parity={sq['parity_audit']['exact_metric_parity']}"
         )
     return "\n".join(lines)
 
@@ -1059,6 +1351,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero immediately if CUDA GPU is unavailable.",
     )
     p.add_argument(
+        "--compile-gpu",
+        action="store_true",
+        help="Enable torch.compile(..., mode='reduce-overhead', dynamic=True) for cross-encoder kernels.",
+    )
+    p.add_argument(
+        "--skip-squeeze-benchmark",
+        action="store_true",
+        help="Skip Before-vs-After throughput & memory benchmark receipt on Seed 0 SciFact dev.",
+    )
+    p.add_argument(
         "--pubmedqa-domain-calib",
         action="store_true",
         help="Include explicitly labeled MIT-split PubMedQA domain-prior evaluation.",
@@ -1086,6 +1388,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             backbone_mode=mode,
             device=args.device,
             require_cuda=bool(args.require_cuda),
+            compile_gpu=bool(args.compile_gpu),
+            benchmark_squeeze=not bool(args.skip_squeeze_benchmark),
             pubmedqa_domain_calib=bool(args.pubmedqa_domain_calib),
         )
     except (

@@ -19,6 +19,7 @@ from lab_ask_why import (
     compute_multitask_loss_numpy_ref,
     is_neural_backend_available,
     mine_scifact_multitask_examples,
+    pad_length_to_multiple,
     scifact_claim_to_polar_question,
 )
 
@@ -365,13 +366,14 @@ def test_train_scifact_gpu_cli_smoke_and_fail_closed(tmp_path: Path) -> None:
     assert rc_fail != 0
     assert not out_json.exists()
 
-    # 2. End-to-end --smoke --offline --allow-synthetic --tiny-offline --pubmedqa-domain-calib
+    # 2. End-to-end --smoke --offline --allow-synthetic --tiny-offline --compile-gpu --pubmedqa-domain-calib
     rc_ok = cli_mod.main(
         [
             "--smoke",
             "--offline",
             "--allow-synthetic",
             "--tiny-offline",
+            "--compile-gpu",
             "--pubmedqa-domain-calib",
             "--data-root",
             str(empty_root),
@@ -387,8 +389,15 @@ def test_train_scifact_gpu_cli_smoke_and_fail_closed(tmp_path: Path) -> None:
     assert payload["data_source"] == "synthetic_fixture"
     assert payload["is_smoke"] is True
     assert "device" in payload
+    assert "cpu_model" in payload
     assert "gpu_name" in payload
     assert "slurm_job_id" in payload
+    assert payload["dynamic_length_sorted_batching"] is True
+    assert payload["pad_to_multiple_of"] == 8
+    assert payload["single_pass_pair_dedup_cache"] is True
+    assert payload["compile_gpu_requested"] is True
+    assert "squeeze_benchmark" in payload
+    assert payload["squeeze_benchmark"]["parity_audit"]["exact_metric_parity"] is True
     assert payload["wall_time_s"] >= 0.0
     assert payload["peak_vram_mb"] >= 0.0
     assert payload["leakage_audit"]["scifact_train_dev_claim_id_overlap"] == 0
@@ -396,3 +405,204 @@ def test_train_scifact_gpu_cli_smoke_and_fail_closed(tmp_path: Path) -> None:
     assert "scifact_dev_oracle_hit1" in payload["summary_mean_std"]
     assert "conflictbank_cb_qa_neg_ctrl_fpr" in payload["summary_mean_std"]
     assert "pubmedqa_domain_calib_test_accuracy" in payload["summary_mean_std"]
+
+
+def test_dynamic_length_sorted_batching_order_restoration_and_unsorted_parity() -> None:
+    assert pad_length_to_multiple(1, multiple=8, max_length=256) == 8
+    assert pad_length_to_multiple(8, multiple=8, max_length=256) == 8
+    assert pad_length_to_multiple(9, multiple=8, max_length=256) == 16
+    assert pad_length_to_multiple(43, multiple=8, max_length=256) == 48
+    assert pad_length_to_multiple(253, multiple=8, max_length=256) == 256
+
+    corpus, _, _ = _build_synthetic_scifact_dataset()
+    mode = "tiny_config" if is_neural_backend_available() else "tiny_numpy"
+    verifier = TrainedNeuralEpistemicVerifier(
+        corpus,
+        backbone_mode=mode,
+        batch_size=16,
+        dynamic_batching=True,
+        dedup_cache=True,
+        pad_to_multiple_of=8,
+        seed=13,
+    )
+
+    # Construct 40 heterogeneous-length (premise, hypothesis) pairs spanning multiple mini-batches
+    pairs: list[tuple[str, str]] = []
+    for idx in range(40):
+        repeat_n = 1 + (idx * 7) % 11
+        premise = " ".join(
+            [f"Compound C{idx} modulates kinase K{idx} phosphorylation by {10 + idx}%."] * repeat_n
+        )
+        hyp = (
+            f"Compound C{idx} activates kinase K{idx}."
+            if idx % 2 == 0
+            else f"Does Compound C{idx} inhibit pathway P{idx} in cultured hepatocytes under buffer {idx}?"
+        )
+        pairs.append((premise, hyp))
+
+    # 1. Exact permutation invariance across random input shuffles (100% bit-exact order restoration!)
+    verifier.reset_pair_scoring_stats(clear_cache=True)
+    rat_ref, st_ref = verifier.score_joint_pairs(pairs, max_length=256, dynamic_batching=True, dedup_cache=False)
+    tel_dyn = verifier.get_pair_scoring_telemetry()
+
+    rng = np.random.default_rng(2026)
+    for _ in range(5):
+        perm = rng.permutation(len(pairs))
+        inv_perm = np.argsort(perm)
+        shuffled_pairs = [pairs[int(i)] for i in perm]
+        verifier.reset_pair_scoring_stats(clear_cache=True)
+        rat_shuf, st_shuf = verifier.score_joint_pairs(
+            shuffled_pairs,
+            max_length=256,
+            dynamic_batching=True,
+            dedup_cache=False,
+        )
+        np.testing.assert_allclose(rat_shuf[inv_perm], rat_ref, rtol=0.0, atol=1e-7)
+        np.testing.assert_allclose(st_shuf[inv_perm], st_ref, rtol=0.0, atol=1e-7)
+
+    # 2. Exact parity against unsorted fixed max_length=256 baseline + padding reduction verification
+    if hasattr(verifier.cross_encoder, "set_fast_kernel_mode"):
+        verifier.cross_encoder.set_fast_kernel_mode(False)
+    verifier.reset_pair_scoring_stats(clear_cache=True)
+    rat_unsorted, st_unsorted = verifier.score_joint_pairs(
+        pairs,
+        max_length=256,
+        dynamic_batching=False,
+        dedup_cache=False,
+    )
+    tel_fixed = verifier.get_pair_scoring_telemetry()
+    if hasattr(verifier.cross_encoder, "set_fast_kernel_mode"):
+        verifier.cross_encoder.set_fast_kernel_mode(True)
+
+    np.testing.assert_allclose(rat_ref, rat_unsorted, rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(st_ref, st_unsorted, rtol=1e-5, atol=1e-5)
+    assert np.array_equal(np.argmax(st_ref, axis=1), np.argmax(st_unsorted, axis=1))
+
+    if mode == "tiny_config":
+        assert tel_dyn["padded_tokens"] < tel_fixed["padded_tokens"]
+        assert tel_dyn["token_reduction_vs_fixed256_x"] > 1.5
+
+        # Also verify DebertaV2 DisentangledSelfAttention SDPA + direct CLS readout parity
+        import torch
+        from transformers import AutoModelForSequenceClassification, DebertaV2Config
+
+        deb_cfg = DebertaV2Config(
+            vocab_size=320,
+            hidden_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            intermediate_size=128,
+            relative_attention=True,
+            position_biased_input=False,
+            pos_att_type=["p2c", "c2p"],
+            num_labels=3,
+        )
+        torch.manual_seed(9)
+        deb_backbone = AutoModelForSequenceClassification.from_config(deb_cfg)
+        deb_joint = SciFactJointCrossEncoder(
+            deb_backbone,
+            {"CONTRADICT": 0, "SUPPORT": 1, "NEI": 2},
+            freeze_word_embeddings=False,
+            enable_sdpa=True,
+        ).eval()
+        assert deb_joint.sdpa_patched_layers == 2
+        assert deb_joint.attn_backend == "sdpa"
+
+        tok = verifier._nli_tok
+        enc_pad8 = tok(
+            [p for p, _ in pairs[:8]],
+            [h for _, h in pairs[:8]],
+            padding=True,
+            max_length=256,
+            pad_to_multiple_of=8,
+            return_tensors="pt",
+        )
+        enc_fixed = tok(
+            [p for p, _ in pairs[:8]],
+            [h for _, h in pairs[:8]],
+            padding="max_length",
+            max_length=256,
+            return_tensors="pt",
+        )
+        with torch.inference_mode():
+            out_fast = deb_joint(**enc_pad8)
+            deb_joint.set_fast_kernel_mode(False)
+            out_eager = deb_joint(**enc_fixed)
+            deb_joint.set_fast_kernel_mode(True)
+        np.testing.assert_allclose(
+            out_fast["stance_logits"].numpy(),
+            out_eager["stance_logits"].numpy(),
+            rtol=1e-5,
+            atol=1e-5,
+        )
+        np.testing.assert_allclose(
+            out_fast["rationale_logits"].numpy(),
+            out_eager["rationale_logits"].numpy(),
+            rtol=1e-5,
+            atol=1e-5,
+        )
+
+
+def test_single_pass_pair_deduplication_cache_and_squeeze_receipt() -> None:
+    corpus, train_claims, dev_claims = _build_synthetic_scifact_dataset()
+    mode = "tiny_config" if is_neural_backend_available() else "tiny_numpy"
+
+    verifier = TrainedNeuralEpistemicVerifier.fit_on_scifact_train(
+        corpus,
+        train_claims,
+        dataset_id="scifact",
+        exclude_doc_ids={str(d) for d in range(25, 31)},
+        forbidden_claim_ids={c["id"] for c in dev_claims},
+        backbone_mode=mode,
+        epochs=1,
+        max_steps=2,
+        train_seed=0,
+    )
+
+    # 1. Intra-batch and cross-call deduplication
+    verifier.reset_pair_scoring_stats(clear_cache=True)
+    dup_pairs = [
+        ("Compound C25 activates kinase K25.", "Compound C25 activates kinase K25."),
+        ("Inhibitor B27 abolishes kinase K27.", "Inhibitor B27 activates kinase K27."),
+        ("Compound C25 activates kinase K25.", "Compound C25 activates kinase K25."),
+        ("Inhibitor B27 abolishes kinase K27.", "Inhibitor B27 activates kinase K27."),
+    ]
+    r1, s1 = verifier.score_joint_pairs(dup_pairs)
+    tel1 = verifier.get_pair_scoring_telemetry()
+    assert tel1["pair_requests_total"] == 4
+    assert tel1["unique_pairs_scored"] == 2
+    assert tel1["cache_hits"] == 2
+    np.testing.assert_array_equal(r1[:2], r1[2:])
+    np.testing.assert_array_equal(s1[:2], s1[2:])
+
+    # Second call with reversed unique pairs must execute ZERO new model evaluations
+    r2, s2 = verifier.score_joint_pairs([dup_pairs[1], dup_pairs[0]])
+    tel2 = verifier.get_pair_scoring_telemetry()
+    assert tel2["pair_requests_total"] == 6
+    assert tel2["unique_pairs_scored"] == 2
+    assert tel2["cache_hits"] == 4
+    np.testing.assert_array_equal(r2[0], r1[1])
+    np.testing.assert_array_equal(s2[1], s1[0])
+
+    # 2. Single-pass deduplication across Official F1, Oracle Ranking, 3-Way Stance & Conformal
+    verifier.reset_pair_scoring_stats(clear_cache=True)
+    verifier.prewarm_scifact_claims(
+        dev_claims,
+        doc_top_m=5,
+        nli_top_s=24,
+        official_max_cand_docs=4,
+    )
+    unique_after_prewarm = verifier.get_pair_scoring_telemetry()["unique_pairs_scored"]
+    assert unique_after_prewarm > 0
+
+    _ = verifier.evaluate_scifact_split(dev_claims, top_k=3, doc_top_m=5)
+    tel_after_eval = verifier.get_pair_scoring_telemetry()
+    assert tel_after_eval["unique_pairs_scored"] == unique_after_prewarm, (
+        "All Official F1, Oracle Ranking, 3-Way Stance, and Conformal pairs must hit prewarmed cache!"
+    )
+    assert tel_after_eval["cache_hits"] > unique_after_prewarm
+
+    # 3. Before-vs-After squeeze benchmark receipt verifies duplicate elimination & 100% metric parity
+    receipt = verifier.benchmark_scifact_squeeze(dev_claims, top_k=3, doc_top_m=5)
+    assert receipt["speedup_summary"]["duplicate_pair_forwards_eliminated"] > 0
+    assert receipt["parity_audit"]["exact_metric_parity"] is True

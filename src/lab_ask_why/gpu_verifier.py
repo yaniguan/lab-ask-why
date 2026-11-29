@@ -88,8 +88,10 @@ _SYNTHETIC_TITLE_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Frozen bi-encoder runtime cache (safe to share across seeds because Stage-1 BGE is frozen).
+# Frozen bi-encoder runtime & embedding caches (safe to share across seeds because Stage-1 BGE is frozen).
 _FROZEN_BIENCODER_CACHE: dict[tuple[str, str], tuple[Any, Any]] = {}
+_FROZEN_BIENCODER_TEXT_CACHE: dict[tuple[str, str, bool, int, str], np.ndarray] = {}
+_MAX_FROZEN_BIENCODER_TEXT_CACHE = 200_000
 
 # Deterministic English verb inflections for syntactic declarative->interrogative augmentation
 # applied strictly to SciFact train_fit claims (zero external text).
@@ -604,6 +606,198 @@ def _resolve_nli_label_map(config_obj: Any) -> dict[str, int]:
     return label_map
 
 
+def pad_length_to_multiple(
+    length: int,
+    *,
+    multiple: int = 8,
+    max_length: int = 256,
+) -> int:
+    """Round sequence length up to a multiple of `multiple` (e.g. 8 for Tensor Cores), capped at `max_length`."""
+    cap = max(1, int(max_length))
+    mult = max(1, int(multiple))
+    raw = max(1, min(int(length), cap))
+    aligned = ((raw + mult - 1) // mult) * mult
+    return min(cap, aligned)
+
+
+def _tokenize_pairs_unpadded(
+    tokenizer: Any,
+    premises: Sequence[str],
+    hypotheses: Sequence[str] | None = None,
+    *,
+    max_length: int = 256,
+) -> dict[str, list[list[int]]]:
+    """Tokenize text or `(premise, hypothesis)` pairs without padding so exact token lengths are known."""
+    enc = tokenizer(
+        list(premises),
+        list(hypotheses) if hypotheses is not None else None,
+        padding=False,
+        truncation=True,
+        max_length=int(max_length),
+        return_tensors=None,
+    )
+    out: dict[str, list[list[int]]] = {
+        "input_ids": [list(row) for row in enc["input_ids"]],
+    }
+    if "attention_mask" in enc and enc["attention_mask"] is not None:
+        out["attention_mask"] = [list(row) for row in enc["attention_mask"]]
+    else:
+        out["attention_mask"] = [[1] * len(row) for row in out["input_ids"]]
+    if "token_type_ids" in enc and enc["token_type_ids"] is not None:
+        out["token_type_ids"] = [list(row) for row in enc["token_type_ids"]]
+    return out
+
+
+def _collate_padded_batch(
+    unpadded: Mapping[str, Sequence[Sequence[int]]],
+    indices: Sequence[int],
+    *,
+    pad_token_id: int = 0,
+    dynamic_pad: bool = True,
+    pad_to_multiple_of: int = 8,
+    max_length: int = 256,
+    device: str = "cpu",
+) -> tuple[dict[str, Any], int, int]:
+    """Collate `indices` into contiguous PyTorch tensors padded to batch-max multiple of 8 (or fixed `max_length`)."""
+    import torch
+
+    bsz = len(indices)
+    ids_list = unpadded["input_ids"]
+    tt_list = unpadded.get("token_type_ids")
+    lengths = [min(len(ids_list[i]), int(max_length)) for i in indices]
+    actual_tokens = int(sum(lengths))
+    batch_max = max(lengths, default=1)
+    if dynamic_pad:
+        target_len = pad_length_to_multiple(
+            batch_max,
+            multiple=pad_to_multiple_of,
+            max_length=max_length,
+        )
+    else:
+        target_len = max(batch_max, int(max_length))
+
+    pad_id = int(pad_token_id or 0)
+    if pad_id == 0:
+        input_ids_np = np.zeros((bsz, target_len), dtype=np.int64)
+    else:
+        input_ids_np = np.full((bsz, target_len), pad_id, dtype=np.int64)
+    attn_mask_np = np.zeros((bsz, target_len), dtype=np.int64)
+    tt_np = np.zeros((bsz, target_len), dtype=np.int64) if tt_list is not None else None
+
+    for row_pos, src_idx in enumerate(indices):
+        row_ids = ids_list[src_idx]
+        seq_l = min(len(row_ids), target_len)
+        if seq_l > 0:
+            input_ids_np[row_pos, :seq_l] = row_ids[:seq_l]
+            attn_mask_np[row_pos, :seq_l] = 1
+            if tt_np is not None and tt_list is not None:
+                tt_np[row_pos, :seq_l] = tt_list[src_idx][:seq_l]
+
+    non_blocking = device.startswith("cuda")
+    batch_tensors: dict[str, Any] = {
+        "input_ids": torch.from_numpy(input_ids_np).to(device, non_blocking=non_blocking),
+        "attention_mask": torch.from_numpy(attn_mask_np).to(device, non_blocking=non_blocking),
+    }
+    if tt_np is not None:
+        batch_tensors["token_type_ids"] = torch.from_numpy(tt_np).to(
+            device, non_blocking=non_blocking
+        )
+    return batch_tensors, actual_tokens, int(bsz * target_len)
+
+
+def _patch_deberta_sdpa_attention(backbone: Any, *, enabled: bool = True) -> int:
+    """Route `DebertaV2` `DisentangledSelfAttention` softmax+bmm through PyTorch 2.x `F.scaled_dot_product_attention`."""
+    import torch
+    import torch.nn.functional as F
+
+    if not hasattr(F, "scaled_dot_product_attention"):
+        return 0
+
+    patched = 0
+    for mod in backbone.modules():
+        if mod.__class__.__name__ != "DisentangledSelfAttention":
+            continue
+        if not hasattr(mod, "_eager_forward"):
+            mod._eager_forward = mod.forward
+        if not enabled:
+            mod.forward = mod._eager_forward
+            mod._sdpa_enabled = False
+            continue
+        if getattr(mod, "_sdpa_enabled", False):
+            patched += 1
+            continue
+
+        def _make_sdpa_forward(attn_mod: Any, fallback_fn: Any) -> Any:
+            def _sdpa_forward(
+                hidden_states: Any,
+                attention_mask: Any,
+                output_attentions: bool = False,
+                query_states: Any = None,
+                relative_pos: Any = None,
+                rel_embeddings: Any = None,
+            ) -> tuple[Any, Any]:
+                if output_attentions:
+                    return fallback_fn(
+                        hidden_states,
+                        attention_mask,
+                        output_attentions=output_attentions,
+                        query_states=query_states,
+                        relative_pos=relative_pos,
+                        rel_embeddings=rel_embeddings,
+                    )
+                if query_states is None:
+                    query_states = hidden_states
+                bsz, q_len, _ = query_states.size()
+                k_len = hidden_states.size(1)
+                n_heads = attn_mod.num_attention_heads
+                q = attn_mod.transpose_for_scores(attn_mod.query_proj(query_states), n_heads)
+                k = attn_mod.transpose_for_scores(attn_mod.key_proj(hidden_states), n_heads)
+                v = attn_mod.transpose_for_scores(attn_mod.value_proj(hidden_states), n_heads)
+                head_dim = q.size(-1)
+
+                scale_factor = (
+                    1
+                    + int("c2p" in attn_mod.pos_att_type)
+                    + int("p2c" in attn_mod.pos_att_type)
+                )
+                inv_scale = 1.0 / math.sqrt(float(head_dim * scale_factor))
+
+                mask_bool = attention_mask.bool()
+                if mask_bool.dim() == 3:
+                    mask_bool = mask_bool.unsqueeze(1)
+                fmin = torch.finfo(q.dtype).min
+
+                if attn_mod.relative_attention and rel_embeddings is not None:
+                    rel_emb = attn_mod.pos_dropout(rel_embeddings)
+                    rel_att = attn_mod.disentangled_attention_bias(
+                        q, k, relative_pos, rel_emb, scale_factor
+                    ).view(bsz, n_heads, q_len, k_len)
+                    attn_bias = rel_att.masked_fill(~mask_bool, fmin)
+                else:
+                    attn_bias = torch.zeros(
+                        (bsz, 1, q_len, k_len), dtype=q.dtype, device=q.device
+                    ).masked_fill(~mask_bool, fmin)
+
+                drop_p = float(attn_mod.dropout.p) if attn_mod.training else 0.0
+                ctx = F.scaled_dot_product_attention(
+                    q.view(bsz, n_heads, q_len, head_dim),
+                    k.view(bsz, n_heads, k_len, head_dim),
+                    v.view(bsz, n_heads, k_len, head_dim),
+                    attn_mask=attn_bias,
+                    dropout_p=drop_p,
+                    scale=inv_scale,
+                )
+                ctx = ctx.permute(0, 2, 1, 3).contiguous().view(bsz, q_len, n_heads * head_dim)
+                return (ctx, None)
+
+            return _sdpa_forward
+
+        mod.forward = _make_sdpa_forward(mod, mod._eager_forward)
+        mod._sdpa_enabled = True
+        patched += 1
+    return patched
+
+
 class TinyHashTokenizer:
     """Offline deterministic wordpiece-hash tokenizer used ONLY for unit tests (`backbone_mode='tiny_config'`)."""
 
@@ -627,12 +821,13 @@ class TinyHashTokenizer:
         text: Sequence[str] | str,
         text_pair: Sequence[str] | str | None = None,
         *,
-        padding: bool = True,
+        padding: bool | str = True,
         truncation: bool = True,
         max_length: int = 128,
-        return_tensors: str = "pt",
+        pad_to_multiple_of: int | None = None,
+        return_tensors: str | None = "pt",
     ) -> dict[str, Any]:
-        _ = (padding, truncation)
+        _ = truncation
         t_list = [text] if isinstance(text, str) else list(text)
         p_list = (
             None
@@ -657,7 +852,22 @@ class TinyHashTokenizer:
             rows_ids.append(ids[:cap])
             rows_tt.append(tt[:cap])
 
+        if not padding and return_tensors is None:
+            return {
+                "input_ids": rows_ids,
+                "attention_mask": [[1] * len(r) for r in rows_ids],
+                "token_type_ids": rows_tt,
+            }
+
         max_l = max((len(r) for r in rows_ids), default=2)
+        if padding == "max_length":
+            max_l = cap
+        elif pad_to_multiple_of is not None and int(pad_to_multiple_of) > 1:
+            max_l = pad_length_to_multiple(
+                max_l,
+                multiple=int(pad_to_multiple_of),
+                max_length=cap,
+            )
         pad_ids = [r + [self.pad_token_id] * (max_l - len(r)) for r in rows_ids]
         pad_mask = [[1] * len(r) + [0] * (max_l - len(r)) for r in rows_ids]
         pad_tt = [t + [0] * (max_l - len(t)) for t in rows_tt]
@@ -788,6 +998,7 @@ def build_scifact_joint_cross_encoder(
     *,
     dropout: float = 0.10,
     freeze_word_embeddings: bool = True,
+    enable_sdpa: bool = True,
 ) -> Any:
     """Construct `SciFactJointCrossEncoder` (`torch.nn.Module`) wrapping a HuggingFace sequence classifier."""
     import torch
@@ -797,6 +1008,7 @@ def build_scifact_joint_cross_encoder(
     hidden_size = int(getattr(backbone_model.config, "hidden_size", 768))
     vocab_size = int(getattr(backbone_model.config, "vocab_size", 0))
     accepts_tt = "token_type_ids" in inspect.signature(backbone_model.forward).parameters
+    sdpa_layers = _patch_deberta_sdpa_attention(backbone_model, enabled=bool(enable_sdpa))
 
     if freeze_word_embeddings and vocab_size > 2048:
         emb_layer = backbone_model.get_input_embeddings()
@@ -813,6 +1025,18 @@ def build_scifact_joint_cross_encoder(
             self.hidden_size = hidden_size
             self.idx_map = resolved_map
             self._accepts_token_type_ids = accepts_tt
+            self._fast_kernel_mode = bool(enable_sdpa)
+            self.sdpa_patched_layers = int(sdpa_layers)
+            cfg_attn = str(getattr(backbone_model.config, "_attn_implementation", "") or "")
+            self.attn_backend = (
+                "sdpa"
+                if (enable_sdpa and (sdpa_layers > 0 or cfg_attn == "sdpa"))
+                else (cfg_attn or "eager")
+            )
+            self._compiled_forward: Any = None
+            self.compile_active: bool = False
+            self.compile_fallback_reason: str | None = None
+
             perm = torch.tensor(
                 [resolved_map["SUPPORT"], resolved_map["CONTRADICT"], resolved_map["NEI"]],
                 dtype=torch.long,
@@ -847,23 +1071,84 @@ def build_scifact_joint_cross_encoder(
             self.logit_scale = nn.Parameter(torch.ones(1))
             self.stance_bias = nn.Parameter(torch.zeros(3))
 
-        def forward(
+        def set_fast_kernel_mode(self, enabled: bool) -> None:
+            """Toggle SDPA + zero-intermediate-hidden-states CLS readout (`True`) vs legacy eager (`False`)."""
+            self._fast_kernel_mode = bool(enabled)
+            _patch_deberta_sdpa_attention(self.backbone, enabled=bool(enabled))
+
+        def enable_torch_compile(self, mode: str = "reduce-overhead") -> bool:
+            """Optionally compile `_forward_core` with `torch.compile(..., mode=mode, dynamic=True)`."""
+            if not hasattr(torch, "compile"):
+                self.compile_fallback_reason = "torch.compile unavailable"
+                return False
+            try:
+                self._compiled_forward = torch.compile(
+                    self._forward_core,
+                    mode=mode,
+                    dynamic=True,
+                )
+                self.compile_active = True
+                return True
+            except Exception as exc:
+                self._compiled_forward = None
+                self.compile_active = False
+                self.compile_fallback_reason = f"{type(exc).__name__}: {exc}"
+                return False
+
+        def _forward_core(
             self,
             input_ids: Any,
             attention_mask: Any | None = None,
             token_type_ids: Any | None = None,
         ) -> dict[str, Any]:
-            kwargs: dict[str, Any] = {
-                "input_ids": input_ids,
-                "attention_mask": attention_mask,
-                "output_hidden_states": True,
-                "return_dict": True,
-            }
-            if token_type_ids is not None and self._accepts_token_type_ids:
-                kwargs["token_type_ids"] = token_type_ids
-            outputs = self.backbone(**kwargs)
-            raw_logits = outputs.logits
-            cls_hidden = outputs.hidden_states[-1][:, 0, :]
+            if (
+                self._fast_kernel_mode
+                and hasattr(self.backbone, "deberta")
+                and hasattr(self.backbone, "pooler")
+                and hasattr(self.backbone, "classifier")
+            ):
+                deb_kwargs: dict[str, Any] = {
+                    "input_ids": input_ids,
+                    "attention_mask": attention_mask,
+                    "output_hidden_states": False,
+                    "return_dict": True,
+                }
+                if token_type_ids is not None and self._accepts_token_type_ids:
+                    deb_kwargs["token_type_ids"] = token_type_ids
+                enc_out = self.backbone.deberta(**deb_kwargs)
+                encoder_layer = enc_out[0]
+                cls_hidden = encoder_layer[:, 0, :]
+                pooled = self.backbone.dropout(self.backbone.pooler(encoder_layer))
+                raw_logits = self.backbone.classifier(pooled)
+            elif (
+                self._fast_kernel_mode
+                and hasattr(self.backbone, "bert")
+                and hasattr(self.backbone, "dropout")
+                and hasattr(self.backbone, "classifier")
+            ):
+                bert_kwargs: dict[str, Any] = {
+                    "input_ids": input_ids,
+                    "attention_mask": attention_mask,
+                    "output_hidden_states": False,
+                    "return_dict": True,
+                }
+                if token_type_ids is not None and self._accepts_token_type_ids:
+                    bert_kwargs["token_type_ids"] = token_type_ids
+                enc_out = self.backbone.bert(**bert_kwargs)
+                cls_hidden = enc_out.last_hidden_state[:, 0, :]
+                raw_logits = self.backbone.classifier(self.backbone.dropout(enc_out[1]))
+            else:
+                kwargs: dict[str, Any] = {
+                    "input_ids": input_ids,
+                    "attention_mask": attention_mask,
+                    "output_hidden_states": True,
+                    "return_dict": True,
+                }
+                if token_type_ids is not None and self._accepts_token_type_ids:
+                    kwargs["token_type_ids"] = token_type_ids
+                outputs = self.backbone(**kwargs)
+                raw_logits = outputs.logits
+                cls_hidden = outputs.hidden_states[-1][:, 0, :]
 
             canon_base = raw_logits.index_select(dim=-1, index=self._perm_idx)
             stance_logits = (
@@ -882,6 +1167,29 @@ def build_scifact_joint_cross_encoder(
                 "rationale_logits": rationale_logits,
                 "stance_logits": stance_logits,
             }
+
+        def forward(
+            self,
+            input_ids: Any,
+            attention_mask: Any | None = None,
+            token_type_ids: Any | None = None,
+        ) -> dict[str, Any]:
+            if self._compiled_forward is not None:
+                try:
+                    return self._compiled_forward(
+                        input_ids,
+                        attention_mask=attention_mask,
+                        token_type_ids=token_type_ids,
+                    )
+                except Exception as exc:
+                    self._compiled_forward = None
+                    self.compile_active = False
+                    self.compile_fallback_reason = f"{type(exc).__name__}: {exc}"
+            return self._forward_core(
+                input_ids,
+                attention_mask=attention_mask,
+                token_type_ids=token_type_ids,
+            )
 
         def compute_multitask_batch_loss(
             self,
@@ -907,10 +1215,30 @@ def build_scifact_joint_cross_encoder(
             ctx_ce = torch.zeros((), device=device, dtype=torch.float32)
 
             if pos_enc is not None and neg_enc is not None:
-                pos_out = self.forward(**pos_enc)
-                neg_out = self.forward(**neg_enc)
-                r_pos = pos_out["rationale_logits"].float()
-                r_neg = neg_out["rationale_logits"].float()
+                if (
+                    self._fast_kernel_mode
+                    and pos_enc["input_ids"].shape[1] == neg_enc["input_ids"].shape[1]
+                    and set(pos_enc.keys()) == set(neg_enc.keys())
+                ):
+                    b_pos = int(pos_enc["input_ids"].shape[0])
+                    fused_enc = {
+                        k: torch.cat([pos_enc[k], neg_enc[k]], dim=0)
+                        for k in pos_enc.keys()
+                        if pos_enc[k] is not None and neg_enc[k] is not None
+                    }
+                    fused_out = self.forward(**fused_enc)
+                    r_pos = fused_out["rationale_logits"][:b_pos].float()
+                    r_neg = fused_out["rationale_logits"][b_pos:].float()
+                    s_pos = fused_out["stance_logits"][:b_pos].float()
+                    s_neg = fused_out["stance_logits"][b_pos:].float()
+                else:
+                    pos_out = self.forward(**pos_enc)
+                    neg_out = self.forward(**neg_enc)
+                    r_pos = pos_out["rationale_logits"].float()
+                    r_neg = neg_out["rationale_logits"].float()
+                    s_pos = pos_out["stance_logits"].float()
+                    s_neg = neg_out["stance_logits"].float()
+
                 ones = torch.ones_like(r_pos)
                 zeros = torch.zeros_like(r_neg)
                 rat_bce = 0.5 * (
@@ -924,12 +1252,12 @@ def build_scifact_joint_cross_encoder(
                     nei_targets = torch.full_like(pos_stance_targets, _STANCE_TO_IDX["NEI"])
                     sent_ce = 0.5 * (
                         F.cross_entropy(
-                            pos_out["stance_logits"].float(),
+                            s_pos,
                             pos_stance_targets,
                             label_smoothing=float(label_smoothing),
                         )
                         + F.cross_entropy(
-                            neg_out["stance_logits"].float(),
+                            s_neg,
                             nei_targets,
                             label_smoothing=float(label_smoothing),
                         )
@@ -973,12 +1301,14 @@ class SciFactJointCrossEncoder:
         *,
         dropout: float = 0.10,
         freeze_word_embeddings: bool = True,
+        enable_sdpa: bool = True,
     ) -> Any:
         return build_scifact_joint_cross_encoder(
             backbone_model,
             idx_map,
             dropout=dropout,
             freeze_word_embeddings=freeze_word_embeddings,
+            enable_sdpa=enable_sdpa,
         )
 
     @classmethod
@@ -989,6 +1319,7 @@ class SciFactJointCrossEncoder:
         backbone_mode: str = "pretrained",
         local_files_only: bool = False,
         dropout: float = 0.10,
+        enable_sdpa: bool = True,
         seed: int = 0,
     ) -> tuple[Any, Any, dict[str, int]]:
         """Instantiate `(tokenizer, joint_model, idx_map)` for pretrained HF or offline tiny test config."""
@@ -1000,6 +1331,8 @@ class SciFactJointCrossEncoder:
         torch.manual_seed(int(seed))
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(int(seed))
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
 
         if backbone_mode == "tiny_config":
             cfg = BertConfig(
@@ -1014,7 +1347,15 @@ class SciFactJointCrossEncoder:
                 id2label={0: "contradiction", 1: "entailment", 2: "neutral"},
                 label2id={"contradiction": 0, "entailment": 1, "neutral": 2},
             )
-            backbone = AutoModelForSequenceClassification.from_config(cfg)
+            if enable_sdpa:
+                try:
+                    backbone = AutoModelForSequenceClassification.from_config(
+                        cfg, attn_implementation="sdpa"
+                    )
+                except (TypeError, ValueError):
+                    backbone = AutoModelForSequenceClassification.from_config(cfg)
+            else:
+                backbone = AutoModelForSequenceClassification.from_config(cfg)
             tok: Any = TinyHashTokenizer(vocab_size=320)
             idx_map = _resolve_nli_label_map(cfg)
             joint = build_scifact_joint_cross_encoder(
@@ -1022,19 +1363,35 @@ class SciFactJointCrossEncoder:
                 idx_map,
                 dropout=dropout,
                 freeze_word_embeddings=False,
+                enable_sdpa=enable_sdpa,
             )
             return tok, joint, idx_map
 
         tok = AutoTokenizer.from_pretrained(nli_model, local_files_only=local_files_only)
-        backbone = AutoModelForSequenceClassification.from_pretrained(
-            nli_model, local_files_only=local_files_only
-        )
+        if enable_sdpa:
+            try:
+                backbone = AutoModelForSequenceClassification.from_pretrained(
+                    nli_model,
+                    local_files_only=local_files_only,
+                    attn_implementation="sdpa",
+                )
+            except (TypeError, ValueError):
+                backbone = AutoModelForSequenceClassification.from_pretrained(
+                    nli_model,
+                    local_files_only=local_files_only,
+                )
+        else:
+            backbone = AutoModelForSequenceClassification.from_pretrained(
+                nli_model,
+                local_files_only=local_files_only,
+            )
         idx_map = _resolve_nli_label_map(backbone.config)
         joint = build_scifact_joint_cross_encoder(
             backbone,
             idx_map,
             dropout=dropout,
             freeze_word_embeddings=True,
+            enable_sdpa=enable_sdpa,
         )
         return tok, joint, idx_map
 
@@ -1045,6 +1402,7 @@ def _load_frozen_biencoder(
     device: str,
     backbone_mode: str = "pretrained",
     local_files_only: bool = False,
+    enable_sdpa: bool = True,
 ) -> tuple[Any, Any, int]:
     """Load frozen Stage-1 dense bi-encoder (`BAAI/bge-small-en-v1.5`) or offline tiny encoder."""
     if backbone_mode == "tiny_numpy":
@@ -1062,7 +1420,13 @@ def _load_frozen_biencoder(
             num_attention_heads=4,
             intermediate_size=64,
         )
-        mod = AutoModel.from_config(cfg).eval().to(device)
+        if enable_sdpa:
+            try:
+                mod = AutoModel.from_config(cfg, attn_implementation="sdpa").eval().to(device)
+            except (TypeError, ValueError):
+                mod = AutoModel.from_config(cfg).eval().to(device)
+        else:
+            mod = AutoModel.from_config(cfg).eval().to(device)
         return TinyHashTokenizer(vocab_size=320), mod, 32
 
     cache_key = (biencoder_model, device)
@@ -1072,7 +1436,17 @@ def _load_frozen_biencoder(
         return tok, mod, int(getattr(mod.config, "hidden_size", 384))
 
     tok = AutoTokenizer.from_pretrained(biencoder_model, local_files_only=local_files_only)
-    mod = AutoModel.from_pretrained(biencoder_model, local_files_only=local_files_only)
+    if enable_sdpa:
+        try:
+            mod = AutoModel.from_pretrained(
+                biencoder_model,
+                local_files_only=local_files_only,
+                attn_implementation="sdpa",
+            )
+        except (TypeError, ValueError):
+            mod = AutoModel.from_pretrained(biencoder_model, local_files_only=local_files_only)
+    else:
+        mod = AutoModel.from_pretrained(biencoder_model, local_files_only=local_files_only)
     mod.eval()
     mod.to(device)
     for p in mod.parameters():
@@ -1095,6 +1469,8 @@ def _set_all_seeds(seed: int) -> None:
 class TrainedNeuralEpistemicVerifier:
     """GPU/CPU Multi-Task Trained Neural Verifier (`BGE` + `SciFactJointCrossEncoder` + Mondrian Conformal)."""
 
+    default_nli_top_s: int = 24
+
     def __init__(
         self,
         corpus: Mapping[Any, Mapping[str, Any]],
@@ -1107,6 +1483,11 @@ class TrainedNeuralEpistemicVerifier:
         alpha: float = 0.10,
         target_conflict_fpr: float = 0.05,
         batch_size: int = 96,
+        dynamic_batching: bool = True,
+        dedup_cache: bool = True,
+        pad_to_multiple_of: int = 8,
+        enable_sdpa: bool = True,
+        compile_gpu: bool = False,
         embedding_cache_dir: Path | None = None,
         local_files_only: bool = False,
         seed: int = 0,
@@ -1120,6 +1501,11 @@ class TrainedNeuralEpistemicVerifier:
         self.alpha = float(alpha)
         self.target_conflict_fpr = float(target_conflict_fpr)
         self.batch_size = max(16, int(batch_size))
+        self.dynamic_batching = bool(dynamic_batching)
+        self.dedup_cache = bool(dedup_cache)
+        self.pad_to_multiple_of = max(1, int(pad_to_multiple_of))
+        self.enable_sdpa = bool(enable_sdpa)
+        self.compile_gpu = bool(compile_gpu)
         self.local_files_only = bool(local_files_only)
         self.seed = int(seed)
         self._embedding_cache_dir = embedding_cache_dir
@@ -1142,6 +1528,7 @@ class TrainedNeuralEpistemicVerifier:
             device=self.device,
             backbone_mode=backbone_mode,
             local_files_only=local_files_only,
+            enable_sdpa=self.enable_sdpa,
         )
 
         if backbone_mode == "tiny_numpy":
@@ -1154,11 +1541,14 @@ class TrainedNeuralEpistemicVerifier:
                     nli_model,
                     backbone_mode=backbone_mode,
                     local_files_only=local_files_only,
+                    enable_sdpa=self.enable_sdpa,
                     seed=seed,
                 )
             )
             self.cross_encoder.to(self.device)
             self.cross_encoder.eval()
+            if self.compile_gpu:
+                self.cross_encoder.enable_torch_compile(mode="reduce-overhead")
 
         excluded = {str(did) for did in (exclude_doc_ids or ())}
         self.excluded_doc_ids = frozenset(excluded)
@@ -1210,6 +1600,8 @@ class TrainedNeuralEpistemicVerifier:
         self._query_emb_cache: dict[str, np.ndarray] = {}
         self._passage_emb_cache: dict[str, np.ndarray] = {}
         self._joint_pair_cache: dict[tuple[str, str], tuple[float, np.ndarray]] = {}
+        self.pair_scoring_stats: dict[str, Any] = {}
+        self.reset_pair_scoring_stats(clear_cache=False)
 
         self.doc_embeddings = self._load_or_encode_doc_embeddings(embedding_cache_dir)
 
@@ -1244,6 +1636,62 @@ class TrainedNeuralEpistemicVerifier:
             "biencoder_model": self.biencoder_model,
             "nli_model": self.nli_model,
             "alpha": self.alpha,
+        }
+
+    def reset_pair_scoring_stats(self, *, clear_cache: bool = True) -> None:
+        """Reset pair-scoring throughput, padding, and deduplication telemetry counters."""
+        if clear_cache:
+            self._joint_pair_cache.clear()
+        self.pair_scoring_stats = {
+            "pair_requests_total": 0,
+            "unique_pairs_scored": 0,
+            "cache_hits": 0,
+            "forward_batches": 0,
+            "actual_tokens": 0,
+            "padded_tokens": 0,
+            "fixed256_equiv_tokens": 0,
+            "kernel_wall_time_s": 0.0,
+            "peak_batch_tensor_mb": 0.0,
+        }
+
+    def get_pair_scoring_telemetry(self) -> dict[str, Any]:
+        """Return structured telemetry summary for pair scoring, padding waste, and cache hits."""
+        s = self.pair_scoring_stats
+        req = int(s.get("pair_requests_total", 0))
+        uniq = int(s.get("unique_pairs_scored", 0))
+        hits = int(s.get("cache_hits", 0))
+        act_tok = int(s.get("actual_tokens", 0))
+        pad_tok = int(s.get("padded_tokens", 0))
+        fix_tok = int(s.get("fixed256_equiv_tokens", 0))
+        kwall = float(s.get("kernel_wall_time_s", 0.0))
+        waste_pct = (
+            100.0 * float(max(0, pad_tok - act_tok)) / float(max(1, pad_tok))
+            if pad_tok > 0
+            else 0.0
+        )
+        return {
+            "pair_requests_total": req,
+            "unique_pairs_scored": uniq,
+            "cache_hits": hits,
+            "dedup_hit_rate": round(float(hits) / float(max(1, req)), 6),
+            "forward_batches": int(s.get("forward_batches", 0)),
+            "actual_tokens": act_tok,
+            "padded_tokens": pad_tok,
+            "fixed256_equiv_tokens": fix_tok,
+            "token_padding_waste_pct": round(waste_pct, 3),
+            "token_reduction_vs_fixed256_x": round(
+                float(fix_tok) / float(max(1, pad_tok)), 4
+            )
+            if pad_tok > 0
+            else 1.0,
+            "kernel_wall_time_s": round(kwall, 6),
+            "raw_kernel_pairs_per_sec": round(
+                float(uniq) / max(kwall, 1e-9), 2
+            )
+            if uniq > 0
+            else 0.0,
+            "peak_batch_tensor_mb": round(float(s.get("peak_batch_tensor_mb", 0.0)), 3),
+            "cache_size": len(self._joint_pair_cache),
         }
 
     def clear_inference_caches(self) -> None:
@@ -1288,7 +1736,7 @@ class TrainedNeuralEpistemicVerifier:
         is_query: bool = False,
         max_length: int = 160,
     ) -> np.ndarray:
-        """Encode texts into L2-normalized float32 embeddings on `self.device`."""
+        """Encode texts into L2-normalized float32 embeddings via length-sorted dynamic padding."""
         if not texts:
             return np.zeros((0, self.embed_dim), dtype=np.float32)
 
@@ -1310,9 +1758,16 @@ class TrainedNeuralEpistemicVerifier:
             if (is_query and self.backbone_mode == "pretrained" and "bge" in self.biencoder_model.lower())
             else list(texts)
         )
-        order = sorted(range(len(prefixed)), key=lambda i: len(prefixed[i]))
+        unpadded = _tokenize_pairs_unpadded(self._bi_tok, prefixed, None, max_length=max_length)
+        ids_list = unpadded["input_ids"]
+        if self.dynamic_batching:
+            order = sorted(range(len(prefixed)), key=lambda i: (len(ids_list[i]), prefixed[i]))
+        else:
+            order = list(range(len(prefixed)))
+
         out_chunks: list[np.ndarray] = []
         bs = max(32, self.batch_size)
+        pad_id = int(getattr(self._bi_tok, "pad_token_id", 0) or 0)
         use_cuda_amp = self.device.startswith("cuda")
         amp_dtype = (
             torch.bfloat16
@@ -1320,18 +1775,18 @@ class TrainedNeuralEpistemicVerifier:
             else torch.float16
         )
 
-        with torch.no_grad():
+        with torch.inference_mode():
             for start in range(0, len(order), bs):
                 batch_idx = order[start : start + bs]
-                batch_txt = [prefixed[i] for i in batch_idx]
-                enc = self._bi_tok(
-                    batch_txt,
-                    padding=True,
-                    truncation=True,
+                enc_dev, _, _ = _collate_padded_batch(
+                    unpadded,
+                    batch_idx,
+                    pad_token_id=pad_id,
+                    dynamic_pad=self.dynamic_batching,
+                    pad_to_multiple_of=self.pad_to_multiple_of,
                     max_length=max_length,
-                    return_tensors="pt",
+                    device=self.device,
                 )
-                enc_dev = {k: v.to(self.device) for k, v in enc.items() if isinstance(v, torch.Tensor)}
                 with torch.amp.autocast(
                     device_type="cuda" if use_cuda_amp else "cpu",
                     dtype=amp_dtype if use_cuda_amp else torch.float32,
@@ -1350,73 +1805,186 @@ class TrainedNeuralEpistemicVerifier:
     def encode_queries_cached(self, queries: Sequence[str]) -> np.ndarray:
         if not queries:
             return np.zeros((0, self.embed_dim), dtype=np.float32)
-        missing = [q for q in dict.fromkeys(queries) if q not in self._query_emb_cache]
+        share_global = self.backbone_mode == "pretrained"
+        missing: list[str] = []
+        for q in dict.fromkeys(queries):
+            if q in self._query_emb_cache:
+                continue
+            if share_global:
+                g_key = (self.biencoder_model, self.device, True, 128, q)
+                g_vec = _FROZEN_BIENCODER_TEXT_CACHE.get(g_key)
+                if g_vec is not None:
+                    self._query_emb_cache[q] = g_vec
+                    continue
+            missing.append(q)
         if missing:
             embs = self.encode_texts(missing, is_query=True, max_length=128)
             for q, vec in zip(missing, embs):
                 self._query_emb_cache[q] = vec
+                if share_global and len(_FROZEN_BIENCODER_TEXT_CACHE) < _MAX_FROZEN_BIENCODER_TEXT_CACHE:
+                    _FROZEN_BIENCODER_TEXT_CACHE[
+                        (self.biencoder_model, self.device, True, 128, q)
+                    ] = vec
         return np.vstack([self._query_emb_cache[q] for q in queries])
 
     def encode_passages_cached(self, passages: Sequence[str], *, max_length: int = 160) -> np.ndarray:
         if not passages:
             return np.zeros((0, self.embed_dim), dtype=np.float32)
-        missing = [p for p in dict.fromkeys(passages) if p not in self._passage_emb_cache]
+        share_global = self.backbone_mode == "pretrained"
+        max_l = int(max_length)
+        missing: list[str] = []
+        for p in dict.fromkeys(passages):
+            if p in self._passage_emb_cache:
+                continue
+            if share_global:
+                g_key = (self.biencoder_model, self.device, False, max_l, p)
+                g_vec = _FROZEN_BIENCODER_TEXT_CACHE.get(g_key)
+                if g_vec is not None:
+                    self._passage_emb_cache[p] = g_vec
+                    continue
+            missing.append(p)
         if missing:
-            embs = self.encode_texts(missing, is_query=False, max_length=max_length)
+            embs = self.encode_texts(missing, is_query=False, max_length=max_l)
             for p, vec in zip(missing, embs):
                 self._passage_emb_cache[p] = vec
+                if share_global and len(_FROZEN_BIENCODER_TEXT_CACHE) < _MAX_FROZEN_BIENCODER_TEXT_CACHE:
+                    _FROZEN_BIENCODER_TEXT_CACHE[
+                        (self.biencoder_model, self.device, False, max_l, p)
+                    ] = vec
         return np.vstack([self._passage_emb_cache[p] for p in passages])
 
     def score_joint_pairs(
         self,
         pairs: Sequence[tuple[str, str]],
         *,
-        max_length: int = 224,
+        max_length: int = 256,
+        dynamic_batching: bool | None = None,
+        dedup_cache: bool | None = None,
+        pad_to_multiple_of: int | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Score `(premise, hypothesis)` pairs into `(rationale_probs: (N,), stance_probs: (N, 3))`."""
         if not pairs:
             return np.zeros(0, dtype=np.float64), np.zeros((0, 3), dtype=np.float64)
 
-        missing = list(dict.fromkeys(p for p in pairs if p not in self._joint_pair_cache))
-        if missing:
+        use_dyn = self.dynamic_batching if dynamic_batching is None else bool(dynamic_batching)
+        use_dedup = self.dedup_cache if dedup_cache is None else bool(dedup_cache)
+        pad_mult = (
+            self.pad_to_multiple_of
+            if pad_to_multiple_of is None
+            else max(1, int(pad_to_multiple_of))
+        )
+        cap_len = max(8, int(max_length))
+
+        self.pair_scoring_stats["pair_requests_total"] = (
+            int(self.pair_scoring_stats.get("pair_requests_total", 0)) + len(pairs)
+        )
+
+        if use_dedup:
+            to_score = [p for p in dict.fromkeys(pairs) if p not in self._joint_pair_cache]
+            self.pair_scoring_stats["cache_hits"] = (
+                int(self.pair_scoring_stats.get("cache_hits", 0)) + (len(pairs) - len(to_score))
+            )
+        else:
+            to_score = list(pairs)
+
+        scored_local: dict[int, tuple[float, np.ndarray]] = {}
+        if to_score:
+            t_k0 = time.perf_counter()
+            self.pair_scoring_stats["unique_pairs_scored"] = (
+                int(self.pair_scoring_stats.get("unique_pairs_scored", 0)) + len(to_score)
+            )
             if self.backbone_mode == "tiny_numpy":
-                r_p, s_p = self.cross_encoder.predict_pairs(missing)
-                for m_idx, p_key in enumerate(missing):
-                    self._joint_pair_cache[p_key] = (float(r_p[m_idx]), s_p[m_idx].copy())
+                r_p, s_p = self.cross_encoder.predict_pairs(to_score)
+                for m_idx, p_key in enumerate(to_score):
+                    val_pair = (float(r_p[m_idx]), s_p[m_idx].copy())
+                    if use_dedup:
+                        self._joint_pair_cache[p_key] = val_pair
+                    else:
+                        scored_local[m_idx] = val_pair
             else:
                 import torch
 
                 self.cross_encoder.eval()
-                order = sorted(
-                    range(len(missing)),
-                    key=lambda i: len(missing[i][0]) + len(missing[i][1]),
+                premises_all = [p[0] for p in to_score]
+                hypotheses_all = [p[1] for p in to_score]
+                unpadded = _tokenize_pairs_unpadded(
+                    self._nli_tok,
+                    premises_all,
+                    hypotheses_all,
+                    max_length=cap_len,
                 )
+                ids_list = unpadded["input_ids"]
+                if use_dyn:
+                    # Canonical `(token_len, premise, hypothesis)` sort guarantees 100% bit-exact
+                    # mini-batch composition and output parity across ANY permutation of `pairs`!
+                    order = sorted(
+                        range(len(to_score)),
+                        key=lambda i: (len(ids_list[i]), to_score[i][0], to_score[i][1]),
+                    )
+                else:
+                    order = list(range(len(to_score)))
+
                 bs = max(32, self.batch_size)
+                pad_id = int(getattr(self._nli_tok, "pad_token_id", 0) or 0)
                 use_cuda_amp = self.device.startswith("cuda")
                 amp_dtype = (
                     torch.bfloat16
                     if (use_cuda_amp and torch.cuda.is_bf16_supported())
                     else torch.float16
                 )
+                hidden_sz = int(getattr(self.cross_encoder, "hidden_size", 768))
+                n_layers = int(
+                    getattr(getattr(self.cross_encoder.backbone, "config", None), "num_hidden_layers", 6)
+                )
+                n_heads = int(
+                    getattr(getattr(self.cross_encoder.backbone, "config", None), "num_attention_heads", 12)
+                )
+                fast_k = bool(getattr(self.cross_encoder, "_fast_kernel_mode", True))
+                grad_ctx = torch.inference_mode() if use_dyn else torch.no_grad()
 
-                with torch.no_grad():
+                with grad_ctx:
                     for start in range(0, len(order), bs):
                         b_idx = order[start : start + bs]
-                        premises = [missing[i][0] for i in b_idx]
-                        hypotheses = [missing[i][1] for i in b_idx]
-                        enc = self._nli_tok(
-                            premises,
-                            hypotheses,
-                            padding=True,
-                            truncation=True,
-                            max_length=max_length,
-                            return_tensors="pt",
+                        enc_dev, act_tok, pad_tok = _collate_padded_batch(
+                            unpadded,
+                            b_idx,
+                            pad_token_id=pad_id,
+                            dynamic_pad=use_dyn,
+                            pad_to_multiple_of=pad_mult,
+                            max_length=cap_len,
+                            device=self.device,
                         )
-                        enc_dev = {
-                            k: v.to(self.device)
-                            for k, v in enc.items()
-                            if isinstance(v, torch.Tensor)
-                        }
+                        b_cur = len(b_idx)
+                        l_cur = int(enc_dev["input_ids"].shape[1])
+                        elem_bytes = 2.0 if use_cuda_amp else 4.0
+                        # Live forward tensor footprint: hidden buffers + attention matrices
+                        hidden_mult = 2.0 if fast_k else float(n_layers + 2)
+                        attn_mult = 1.0 if fast_k else 2.0
+                        batch_mb = (
+                            (
+                                hidden_mult * b_cur * l_cur * hidden_sz
+                                + attn_mult * b_cur * n_heads * l_cur * l_cur
+                            )
+                            * elem_bytes
+                            / (1024.0 * 1024.0)
+                        )
+                        if batch_mb > float(self.pair_scoring_stats.get("peak_batch_tensor_mb", 0.0)):
+                            self.pair_scoring_stats["peak_batch_tensor_mb"] = batch_mb
+
+                        self.pair_scoring_stats["forward_batches"] = (
+                            int(self.pair_scoring_stats.get("forward_batches", 0)) + 1
+                        )
+                        self.pair_scoring_stats["actual_tokens"] = (
+                            int(self.pair_scoring_stats.get("actual_tokens", 0)) + act_tok
+                        )
+                        self.pair_scoring_stats["padded_tokens"] = (
+                            int(self.pair_scoring_stats.get("padded_tokens", 0)) + pad_tok
+                        )
+                        self.pair_scoring_stats["fixed256_equiv_tokens"] = (
+                            int(self.pair_scoring_stats.get("fixed256_equiv_tokens", 0))
+                            + b_cur * cap_len
+                        )
+
                         with torch.amp.autocast(
                             device_type="cuda" if use_cuda_amp else "cpu",
                             dtype=amp_dtype if use_cuda_amp else torch.float32,
@@ -1430,14 +1998,26 @@ class TrainedNeuralEpistemicVerifier:
                         for pos_in_b, m_idx in enumerate(b_idx):
                             row_s = s_probs[pos_in_b].astype(np.float64)
                             row_s /= max(float(np.sum(row_s)), 1e-12)
-                            self._joint_pair_cache[missing[m_idx]] = (
-                                float(r_probs[pos_in_b]),
-                                row_s,
-                            )
+                            val_pair = (float(r_probs[pos_in_b]), row_s)
+                            if use_dedup:
+                                self._joint_pair_cache[to_score[m_idx]] = val_pair
+                            else:
+                                scored_local[m_idx] = val_pair
 
-        rat_arr = np.array([self._joint_pair_cache[p][0] for p in pairs], dtype=np.float64)
-        st_arr = np.vstack([self._joint_pair_cache[p][1] for p in pairs])
+            self.pair_scoring_stats["kernel_wall_time_s"] = (
+                float(self.pair_scoring_stats.get("kernel_wall_time_s", 0.0))
+                + (time.perf_counter() - t_k0)
+            )
+
+        if use_dedup:
+            rat_arr = np.array([self._joint_pair_cache[p][0] for p in pairs], dtype=np.float64)
+            st_arr = np.vstack([self._joint_pair_cache[p][1] for p in pairs])
+        else:
+            rat_arr = np.array([scored_local[i][0] for i in range(len(pairs))], dtype=np.float64)
+            st_arr = np.vstack([scored_local[i][1] for i in range(len(pairs))])
         return rat_arr, st_arr
+
+    score_pairs = score_joint_pairs
 
     def _resolve_doc_key(self, raw_doc_id: Any) -> Any | None:
         if raw_doc_id in self.doc_sent_spans:
@@ -1571,7 +2151,7 @@ class TrainedNeuralEpistemicVerifier:
         sel_gids = [gids[int(i)] for i in pre_order]
         rat_probs, s_probs = self.score_joint_pairs(
             [(self.all_sent_contextual[g], claim) for g in sel_gids],
-            max_length=192,
+            max_length=256,
         )
         non_nei = 1.0 - s_probs[:, 2]
         rel_scores = 0.58 * rat_probs + 0.18 * non_nei + 0.24 * stage1_rel[pre_order]
@@ -1663,7 +2243,7 @@ class TrainedNeuralEpistemicVerifier:
 
         rat_probs, s_probs = self.score_joint_pairs(
             [(contextual[i], claim) for i in pre_idx],
-            max_length=192,
+            max_length=256,
         )
         non_nei = 1.0 - s_probs[:, 2]
         rel_scores = 0.58 * rat_probs + 0.18 * non_nei + 0.24 * stage1_sub
@@ -1711,66 +2291,233 @@ class TrainedNeuralEpistemicVerifier:
             "feat": feat,
         }
 
-    def prewarm_scifact_claims(
+    def prewarm_stage1_mining(
         self,
         claims: Sequence[Mapping[str, Any]],
         *,
-        doc_top_m: int = 5,
-        nli_top_s: int = 24,
+        top_m: int = 5,
     ) -> None:
-        """Batch-encode retrieved sentences & joint cross-encoder pairs across a SciFact split."""
+        """Batch-encode queries & candidate sentences for `mine_scifact_multitask_examples`."""
         if not claims:
             return
-        claim_strs = [str(c["claim"]) for c in claims]
+        claim_strs = [str(c.get("claim", "")).strip() for c in claims if str(c.get("claim", "")).strip()]
         self.encode_queries_cached(claim_strs)
-
         touched_gids: list[int] = []
-        per_claim_gids: list[tuple[str, list[int]]] = []
-        extra_pairs: list[tuple[str, str]] = []
-
         for c in claims:
-            c_str = str(c["claim"])
-            top_docs = self.retrieve_stage1_docs(c_str, top_m=doc_top_m)
-            gids: list[int] = []
-            for did in top_docs:
+            c_str = str(c.get("claim", "")).strip()
+            if not c_str:
+                continue
+            for did in self.retrieve_stage1_docs(c_str, top_m=top_m):
                 lo, hi = self.doc_sent_spans[did]
-                gids.extend(range(lo, hi))
-            per_claim_gids.append((c_str, gids))
-            touched_gids.extend(gids)
-
+                touched_gids.extend(range(lo, hi))
             ev = c.get("evidence") or {}
             for raw_did in [*list(ev.keys()), *(c.get("cited_doc_ids") or ())]:
                 d_key = self._resolve_doc_key(raw_did)
                 if d_key is not None:
                     lo, hi = self.doc_sent_spans[d_key]
                     touched_gids.extend(range(lo, hi))
+        if touched_gids:
+            uniq_ctx = [self.all_sent_contextual[g] for g in dict.fromkeys(touched_gids)]
+            self.encode_passages_cached(uniq_ctx, max_length=160)
+
+    def prewarm_scifact_claims(
+        self,
+        claims: Sequence[Mapping[str, Any]],
+        *,
+        doc_top_m: int = 5,
+        nli_top_s: int = 24,
+        official_max_cand_docs: int = 4,
+        include_candidate_abstracts: bool = False,
+    ) -> None:
+        """Single-pass deduplicated Wave-A (sentences) + Wave-B (contexts) prewarm across a SciFact split."""
+        if not claims or not self.dedup_cache:
+            return
+        claim_strs = [str(c["claim"]) for c in claims]
+        self.encode_queries_cached(claim_strs)
+
+        max_m = max(int(doc_top_m), int(official_max_cand_docs))
+        touched_gids: list[int] = []
+        per_claim_open: list[tuple[str, list[Any], list[int]]] = []
+        per_claim_off_docs: list[tuple[str, list[Any]]] = []
+        per_claim_cand_docs: list[tuple[str, list[Any]]] = []
+        wave_a_pairs: list[tuple[str, str]] = []
+
+        for c in claims:
+            c_str = str(c["claim"])
+            top_all = self.retrieve_stage1_docs(c_str, top_m=max_m)
+            top_open = top_all[: max(1, min(int(doc_top_m), len(top_all)))]
+            top_off = (
+                top_all[: min(int(official_max_cand_docs), len(top_all))]
+                if official_max_cand_docs > 0
+                else []
+            )
+            gids_open: list[int] = []
+            for did in top_open:
+                lo, hi = self.doc_sent_spans[did]
+                gids_open.extend(range(lo, hi))
+            per_claim_open.append((c_str, top_open, gids_open))
+            per_claim_off_docs.append((c_str, top_off))
+            touched_gids.extend(gids_open)
+
+            for did in top_off:
+                lo, hi = self.doc_sent_spans[did]
+                touched_gids.extend(range(lo, hi))
+                for g in range(lo, hi):
+                    wave_a_pairs.append((self.all_sent_contextual[g], c_str))
+
+            ev = c.get("evidence") or {}
+            cited_list = list(c.get("cited_doc_ids") or ())
+            for raw_did in [*list(ev.keys()), *cited_list]:
+                d_key = self._resolve_doc_key(raw_did)
+                if d_key is not None:
+                    lo, hi = self.doc_sent_spans[d_key]
+                    touched_gids.extend(range(lo, hi))
                     for g in range(lo, hi):
-                        extra_pairs.append((self.all_sent_contextual[g], c_str))
+                        wave_a_pairs.append((self.all_sent_contextual[g], c_str))
+
+            if include_candidate_abstracts:
+                cand_dkeys: list[Any] = []
+                if ev:
+                    for raw_did in ev.keys():
+                        dk = self._resolve_doc_key(raw_did)
+                        if dk is not None:
+                            cand_dkeys.append(dk)
+                else:
+                    raw_nei = list(cited_list) if cited_list else (top_open[:1] if top_open else [])
+                    for raw_did in raw_nei:
+                        dk = self._resolve_doc_key(raw_did)
+                        if dk is not None:
+                            cand_dkeys.append(dk)
+                for dk in cand_dkeys:
+                    lo, hi = self.doc_sent_spans[dk]
+                    touched_gids.extend(range(lo, hi))
+                    for g in range(lo, hi):
+                        wave_a_pairs.append((self.all_sent_contextual[g], c_str))
+                per_claim_cand_docs.append((c_str, cand_dkeys))
 
         if touched_gids:
             uniq_ctx = [self.all_sent_contextual[g] for g in dict.fromkeys(touched_gids)]
             self.encode_passages_cached(uniq_ctx, max_length=160)
 
-        joint_pairs: list[tuple[str, str]] = list(extra_pairs)
-        for c_str, gids in per_claim_gids:
-            if not gids:
+        open_sel_records: list[tuple[str, list[int], np.ndarray]] = []
+        for c_str, _, gids_open in per_claim_open:
+            if not gids_open:
                 continue
             q_vec = self._query_emb_cache[c_str]
-            s_embs = np.vstack([self._passage_emb_cache[self.all_sent_contextual[g]] for g in gids])
+            s_embs = np.vstack(
+                [self._passage_emb_cache[self.all_sent_contextual[g]] for g in gids_open]
+            )
             dense_cos = np.clip(s_embs @ q_vec, -1.0, 1.0).astype(np.float64)
-            bm25_norm = self.sent_bm25.score_indexed_normalized(c_str, gids)
-            bm25_raw = self.sent_bm25.score_indexed(c_str, gids)
+            bm25_norm = self.sent_bm25.score_indexed_normalized(c_str, gids_open)
+            bm25_raw = self.sent_bm25.score_indexed(c_str, gids_open)
             bm25_max = float(np.max(bm25_raw)) if bm25_raw.size > 0 else 0.0
             bm25_rel = (bm25_raw / bm25_max) if bm25_max > 0.0 else np.zeros_like(bm25_raw)
             stage1_rel = 0.55 * np.maximum(0.0, dense_cos) + 0.45 * np.maximum(
                 bm25_norm, 0.5 * bm25_rel
             )
-            pre_order = np.argsort(-stage1_rel, kind="stable")[: min(int(nli_top_s), len(gids))]
-            for i in pre_order:
-                joint_pairs.append((self.all_sent_contextual[gids[int(i)]], c_str))
+            pre_order = np.argsort(-stage1_rel, kind="stable")[: min(int(nli_top_s), len(gids_open))]
+            sel_gids = [gids_open[int(i)] for i in pre_order]
+            for g in sel_gids:
+                wave_a_pairs.append((self.all_sent_contextual[g], c_str))
+            open_sel_records.append((c_str, sel_gids, stage1_rel[pre_order]))
 
-        if joint_pairs:
-            self.score_joint_pairs(joint_pairs, max_length=192)
+        # Wave A: Score every unique `(contextual_sentence, claim)` pair across Official F1,
+        # Oracle Ranking, 3-Way Stance, and Mondrian Conformal ONCE!
+        if wave_a_pairs:
+            self.score_joint_pairs(wave_a_pairs, max_length=256)
+
+        # Wave B: Construct & deduplicate all `(rationale_context, claim)` pairs across Official F1,
+        # Open-Corpus 3-Way Stance, and Candidate Conformal so identical contexts score ONCE!
+        wave_b_ctx_pairs: list[tuple[str, str]] = []
+        for c_str, sel_gids, s1_sub in open_sel_records:
+            rat_p = np.array(
+                [self._joint_pair_cache[(self.all_sent_contextual[g], c_str)][0] for g in sel_gids],
+                dtype=np.float64,
+            )
+            st_p = np.vstack(
+                [self._joint_pair_cache[(self.all_sent_contextual[g], c_str)][1] for g in sel_gids]
+            )
+            rel_sc = 0.58 * rat_p + 0.18 * (1.0 - st_p[:, 2]) + 0.24 * s1_sub
+            r_ord = np.argsort(-rel_sc, kind="stable")
+            ord_gids = [sel_gids[int(i)] for i in r_ord]
+            ord_rat = rat_p[r_ord]
+            best_doc = self.sent_to_doc[ord_gids[0]][0]
+            doc_chosen = sorted(
+                [
+                    g
+                    for g, rp in zip(ord_gids[:6], ord_rat[:6])
+                    if self.sent_to_doc[g][0] == best_doc and (rp >= 0.20 or g == ord_gids[0])
+                ][:3]
+            )
+            best_title = str(self.corpus[best_doc].get("title", ""))
+            open_ctx = _clean_contextual_sentence(
+                best_title,
+                " ".join(self.all_sentences[g] for g in doc_chosen),
+            )
+            wave_b_ctx_pairs.append((open_ctx, c_str))
+
+        for c_str, top_off in per_claim_off_docs:
+            for did in top_off:
+                lo, hi = self.doc_sent_spans[did]
+                if lo >= hi:
+                    continue
+                gids_d = list(range(lo, hi))
+                rat_d = np.array(
+                    [self._joint_pair_cache[(self.all_sent_contextual[g], c_str)][0] for g in gids_d],
+                    dtype=np.float64,
+                )
+                top_local = sorted(
+                    int(i)
+                    for i in np.argsort(-rat_d, kind="stable")[:3]
+                    if float(rat_d[int(i)]) >= 0.20 or int(i) == int(np.argmax(rat_d))
+                )[:3]
+                title_d = str(self.corpus[did].get("title", ""))
+                sents_d = [str(s) for s in self.corpus[did].get("abstract", ())]
+                off_ctx = _clean_contextual_sentence(
+                    title_d,
+                    " ".join(sents_d[i] for i in top_local),
+                )
+                wave_b_ctx_pairs.append((off_ctx, c_str))
+
+        for c_str, cand_dkeys in per_claim_cand_docs:
+            q_vec = self._query_emb_cache[c_str]
+            for dk in cand_dkeys:
+                doc = self.corpus[dk]
+                title_c = str(doc.get("title", ""))
+                clean_c = [str(s).strip() for s in doc.get("abstract", ()) if str(s).strip()]
+                if not clean_c:
+                    continue
+                ctx_c = [_clean_contextual_sentence(title_c, s) for s in clean_c]
+                s_embs_c = np.vstack([self._passage_emb_cache[ct] for ct in ctx_c])
+                dense_c = np.clip(s_embs_c @ q_vec, -1.0, 1.0).astype(np.float64)
+                bm25_c = np.maximum(
+                    self.sent_bm25.normalized_scores(c_str, clean_c),
+                    BM25(clean_c).score_indexed_normalized(c_str),
+                )
+                stage1_c = 0.58 * np.maximum(0.0, dense_c) + 0.42 * bm25_c
+                pre_c = (
+                    list(range(len(clean_c)))
+                    if len(clean_c) <= nli_top_s
+                    else [int(i) for i in np.argsort(-stage1_c, kind="stable")[:nli_top_s]]
+                )
+                rat_c = np.array([self._joint_pair_cache[(ctx_c[i], c_str)][0] for i in pre_c])
+                st_c = np.vstack([self._joint_pair_cache[(ctx_c[i], c_str)][1] for i in pre_c])
+                rel_c = 0.58 * rat_c + 0.18 * (1.0 - st_c[:, 2]) + 0.24 * stage1_c[pre_c]
+                ord_c = np.argsort(-rel_c, kind="stable")
+                ranked_c = [pre_c[int(i)] for i in ord_c]
+                chosen_c = [
+                    ranked_c[k]
+                    for k in range(min(3, len(ord_c)))
+                    if k == 0 or rat_c[int(ord_c[k])] >= 0.20
+                ]
+                cand_ctx = _clean_contextual_sentence(
+                    title_c,
+                    " ".join(clean_c[i] for i in sorted(chosen_c)),
+                )
+                wave_b_ctx_pairs.append((cand_ctx, c_str))
+
+        if wave_b_ctx_pairs:
+            self.score_joint_pairs(wave_b_ctx_pairs, max_length=256)
 
     def prewarm_candidate_items(
         self,
@@ -1779,7 +2526,7 @@ class TrainedNeuralEpistemicVerifier:
         nli_top_s: int = 24,
     ) -> None:
         """Batch-encode and batch-score an entire candidate-verification dataset on GPU/CPU."""
-        if not items:
+        if not items or not self.dedup_cache:
             return
         claims = [str(it["claim"]) for it in items]
         self.encode_queries_cached(claims)
@@ -1818,7 +2565,7 @@ class TrainedNeuralEpistemicVerifier:
                     sent_pairs.append((ctx[int(idx)], c_str))
 
         if sent_pairs:
-            self.score_joint_pairs(sent_pairs, max_length=192)
+            self.score_joint_pairs(sent_pairs, max_length=256)
 
         # Second batched pass: prewarm the exact selected rationale contexts across all items!
         ctx_pairs: list[tuple[str, str]] = []
@@ -1898,7 +2645,7 @@ class TrainedNeuralEpistemicVerifier:
         cases: Sequence[tuple[str, list[str], Any]],
     ) -> None:
         """Batch-encode and batch-score both unit-claim and cross-unit conflict pairs."""
-        if not cases:
+        if not cases or not self.dedup_cache:
             return
         self.encode_queries_cached([c for c, _, _ in cases])
         unit_claim_pairs: list[tuple[str, str]] = []
@@ -1912,7 +2659,7 @@ class TrainedNeuralEpistemicVerifier:
                 unit_claim_pairs.append((u, claim))
 
         if unit_claim_pairs:
-            self.score_joint_pairs(unit_claim_pairs, max_length=224)
+            self.score_joint_pairs(unit_claim_pairs, max_length=256)
 
         cross_unit_pairs: list[tuple[str, str]] = []
         for claim, units in prepared_cases:
@@ -1926,11 +2673,11 @@ class TrainedNeuralEpistemicVerifier:
                     cross_unit_pairs.append((ub, ua))
 
         if cross_unit_pairs:
-            self.score_joint_pairs(cross_unit_pairs, max_length=224)
+            self.score_joint_pairs(cross_unit_pairs, max_length=256)
 
     def prewarm_mcq_items(self, mcq_items: Sequence[Mapping[str, Any]]) -> None:
         """Batch-encode and batch-score MCQ option discrimination items."""
-        if not mcq_items:
+        if not mcq_items or not self.dedup_cache:
             return
         questions = [
             str(it["question"]).strip()
@@ -1958,7 +2705,7 @@ class TrainedNeuralEpistemicVerifier:
                 for s in sents:
                     sent_q_pairs.append((s, q))
         if sent_q_pairs:
-            self.score_joint_pairs(sent_q_pairs, max_length=192)
+            self.score_joint_pairs(sent_q_pairs, max_length=256)
 
         premises: list[str] = []
         opt_pairs: list[tuple[str, str]] = []
@@ -1978,7 +2725,7 @@ class TrainedNeuralEpistemicVerifier:
         if premises:
             self.encode_passages_cached(premises, max_length=224)
         if opt_pairs:
-            self.score_joint_pairs(opt_pairs, max_length=224)
+            self.score_joint_pairs(opt_pairs, max_length=256)
 
     def _select_mcq_premise(self, question: str, clean_sents: Sequence[str]) -> str:
         if len(clean_sents) <= 3:
@@ -1986,7 +2733,7 @@ class TrainedNeuralEpistemicVerifier:
         q_vec = self.encode_queries_cached([question])[0]
         s_embs = self.encode_passages_cached(clean_sents, max_length=160)
         dense_sim = np.clip(s_embs @ q_vec, -1.0, 1.0).astype(np.float64)
-        rat_p, _ = self.score_joint_pairs([(s, question) for s in clean_sents], max_length=192)
+        rat_p, _ = self.score_joint_pairs([(s, question) for s in clean_sents], max_length=256)
         comb = 0.50 * rat_p + 0.50 * np.maximum(0.0, dense_sim)
         top_idx = sorted(int(i) for i in np.argsort(-comb, kind="stable")[:3])
         return " ".join(clean_sents[i] for i in top_idx)
@@ -2014,7 +2761,7 @@ class TrainedNeuralEpistemicVerifier:
                 "n_units": len(units),
             }
 
-        rat_u, st_u = self.score_joint_pairs([(u, claim) for u in units], max_length=224)
+        rat_u, st_u = self.score_joint_pairs([(u, claim) for u in units], max_length=256)
         p_sup = st_u[:, 0]
         p_con = st_u[:, 1]
 
@@ -2053,7 +2800,7 @@ class TrainedNeuralEpistemicVerifier:
 
         mutual_contra: dict[tuple[int, int], float] = {}
         if cross_pairs:
-            _, cross_st = self.score_joint_pairs(cross_pairs, max_length=224)
+            _, cross_st = self.score_joint_pairs(cross_pairs, max_length=256)
             for k_idx, (ia, ib) in enumerate(cross_keys):
                 mc = max(float(cross_st[2 * k_idx, 1]), float(cross_st[2 * k_idx + 1, 1]))
                 mutual_contra[(ia, ib)] = mc
@@ -2156,7 +2903,7 @@ class TrainedNeuralEpistemicVerifier:
             f"{question} Proposed answer: {opt}" if question.endswith("?") else f"{question.rstrip('.')} -- {opt}"
             for opt in options
         ]
-        rat_p, st_p = self.score_joint_pairs([(premise, h) for h in hyps], max_length=224)
+        rat_p, st_p = self.score_joint_pairs([(premise, h) for h in hyps], max_length=256)
         opt_embs = self.encode_passages_cached(list(options), max_length=64)
         prem_emb = self.encode_passages_cached([premise], max_length=224)[0]
         dense_sim = np.clip(opt_embs @ prem_emb, 0.0, 1.0).astype(np.float64)
@@ -2218,8 +2965,10 @@ class TrainedNeuralEpistemicVerifier:
 
         triplets = mining.rationale_triplets
         contexts = mining.stance_examples
-        n_trip_batches = math.ceil(len(triplets) / max(1, triplet_batch_size)) if triplets else 0
-        n_ctx_batches = math.ceil(len(contexts) / max(1, context_batch_size)) if contexts else 0
+        t_bs = max(1, int(triplet_batch_size))
+        c_bs = max(1, int(context_batch_size))
+        n_trip_batches = math.ceil(len(triplets) / t_bs) if triplets else 0
+        n_ctx_batches = math.ceil(len(contexts) / c_bs) if contexts else 0
         steps_per_epoch = max(1, max(n_trip_batches, n_ctx_batches))
         total_planned_steps = (
             min(int(max_steps), steps_per_epoch * max(1, int(epochs)))
@@ -2227,6 +2976,49 @@ class TrainedNeuralEpistemicVerifier:
             else steps_per_epoch * max(1, int(epochs))
         )
         warmup_steps = max(1, int(0.10 * total_planned_steps))
+
+        pad_id = int(getattr(self._nli_tok, "pad_token_id", 0) or 0)
+        unpadded_pos: dict[str, list[list[int]]] | None = None
+        unpadded_neg: dict[str, list[list[int]]] | None = None
+        trip_base_lens = np.zeros(0, dtype=np.float64)
+        trip_stance_np = np.zeros(0, dtype=np.int64)
+        if triplets:
+            unpadded_pos = _tokenize_pairs_unpadded(
+                self._nli_tok,
+                [t.pos_sentence for t in triplets],
+                [t.claim for t in triplets],
+                max_length=192,
+            )
+            unpadded_neg = _tokenize_pairs_unpadded(
+                self._nli_tok,
+                [t.neg_sentence for t in triplets],
+                [t.claim for t in triplets],
+                max_length=192,
+            )
+            trip_base_lens = np.array(
+                [
+                    max(len(unpadded_pos["input_ids"][i]), len(unpadded_neg["input_ids"][i]))
+                    for i in range(len(triplets))
+                ],
+                dtype=np.float64,
+            )
+            trip_stance_np = np.array([t.pos_stance_idx for t in triplets], dtype=np.int64)
+
+        unpadded_ctx: dict[str, list[list[int]]] | None = None
+        ctx_base_lens = np.zeros(0, dtype=np.float64)
+        ctx_stance_np = np.zeros(0, dtype=np.int64)
+        if contexts:
+            unpadded_ctx = _tokenize_pairs_unpadded(
+                self._nli_tok,
+                [c.rationale_context for c in contexts],
+                [c.claim for c in contexts],
+                max_length=256,
+            )
+            ctx_base_lens = np.array(
+                [len(unpadded_ctx["input_ids"][i]) for i in range(len(contexts))],
+                dtype=np.float64,
+            )
+            ctx_stance_np = np.array([c.stance_idx for c in contexts], dtype=np.int64)
 
         # Inverse-sqrt class balancing for 3-way abstract-context stance
         st_counts = np.array(
@@ -2245,6 +3037,9 @@ class TrainedNeuralEpistemicVerifier:
         best_state = copy.deepcopy(self.cross_encoder.state_dict())
         epoch_history: list[dict[str, float]] = []
         global_step = 0
+        train_actual_tokens = 0
+        train_padded_tokens = 0
+        train_fixed_tokens = 0
 
         val_ev_pairs = build_pairs(
             [c for c in val_claims if c.get("evidence")], self.corpus, strict=False
@@ -2252,8 +3047,31 @@ class TrainedNeuralEpistemicVerifier:
 
         for ep in range(max(1, int(epochs))):
             self.cross_encoder.train()
-            trip_perm = rng.permutation(len(triplets)) if triplets else np.zeros(0, dtype=np.int64)
-            ctx_perm = rng.permutation(len(contexts)) if contexts else np.zeros(0, dtype=np.int64)
+            trip_chunks: list[list[int]] = []
+            if triplets:
+                if self.dynamic_batching:
+                    t_keys = trip_base_lens + rng.uniform(0.0, 0.99, size=len(triplets))
+                    t_sorted = [int(i) for i in np.argsort(t_keys, kind="stable")]
+                else:
+                    t_sorted = [int(i) for i in rng.permutation(len(triplets))]
+                raw_t_chunks = [
+                    t_sorted[s : s + t_bs] for s in range(0, len(t_sorted), t_bs)
+                ]
+                t_chunk_perm = rng.permutation(len(raw_t_chunks))
+                trip_chunks = [raw_t_chunks[int(ci)] for ci in t_chunk_perm]
+
+            ctx_chunks: list[list[int]] = []
+            if contexts:
+                if self.dynamic_batching:
+                    c_keys = ctx_base_lens + rng.uniform(0.0, 0.99, size=len(contexts))
+                    c_sorted = [int(i) for i in np.argsort(c_keys, kind="stable")]
+                else:
+                    c_sorted = [int(i) for i in rng.permutation(len(contexts))]
+                raw_c_chunks = [
+                    c_sorted[s : s + c_bs] for s in range(0, len(c_sorted), c_bs)
+                ]
+                c_chunk_perm = rng.permutation(len(raw_c_chunks))
+                ctx_chunks = [raw_c_chunks[int(ci)] for ci in c_chunk_perm]
 
             ep_losses: list[float] = []
             ep_rat_bce: list[float] = []
@@ -2275,59 +3093,62 @@ class TrainedNeuralEpistemicVerifier:
                 pos_enc_dev = None
                 neg_enc_dev = None
                 pos_st_dev = None
-                if len(trip_perm) > 0:
-                    t_start = (step_i * triplet_batch_size) % len(trip_perm)
-                    t_idx = trip_perm[t_start : t_start + triplet_batch_size]
-                    t_batch = [triplets[int(x)] for x in t_idx]
-                    p_raw = self._nli_tok(
-                        [t.pos_sentence for t in t_batch],
-                        [t.claim for t in t_batch],
-                        padding=True,
-                        truncation=True,
-                        max_length=192,
-                        return_tensors="pt",
+                if trip_chunks and unpadded_pos is not None and unpadded_neg is not None:
+                    t_idx = trip_chunks[step_i % len(trip_chunks)]
+                    joint_max = max(
+                        max(len(unpadded_pos["input_ids"][i]) for i in t_idx),
+                        max(len(unpadded_neg["input_ids"][i]) for i in t_idx),
                     )
-                    n_raw = self._nli_tok(
-                        [t.neg_sentence for t in t_batch],
-                        [t.claim for t in t_batch],
-                        padding=True,
-                        truncation=True,
-                        max_length=192,
-                        return_tensors="pt",
+                    joint_target_len = (
+                        pad_length_to_multiple(
+                            joint_max,
+                            multiple=self.pad_to_multiple_of,
+                            max_length=192,
+                        )
+                        if self.dynamic_batching
+                        else 192
                     )
-                    pos_enc_dev = {
-                        k: v.to(self.device) for k, v in p_raw.items() if isinstance(v, torch.Tensor)
-                    }
-                    neg_enc_dev = {
-                        k: v.to(self.device) for k, v in n_raw.items() if isinstance(v, torch.Tensor)
-                    }
-                    pos_st_dev = torch.tensor(
-                        [t.pos_stance_idx for t in t_batch],
-                        dtype=torch.long,
+                    pos_enc_dev, act_p, pad_p = _collate_padded_batch(
+                        unpadded_pos,
+                        t_idx,
+                        pad_token_id=pad_id,
+                        dynamic_pad=False,
+                        max_length=joint_target_len,
                         device=self.device,
+                    )
+                    neg_enc_dev, act_n, pad_n = _collate_padded_batch(
+                        unpadded_neg,
+                        t_idx,
+                        pad_token_id=pad_id,
+                        dynamic_pad=False,
+                        max_length=joint_target_len,
+                        device=self.device,
+                    )
+                    train_actual_tokens += act_p + act_n
+                    train_padded_tokens += pad_p + pad_n
+                    train_fixed_tokens += 2 * len(t_idx) * 192
+                    pos_st_dev = torch.from_numpy(trip_stance_np[t_idx]).to(
+                        self.device, non_blocking=use_cuda
                     )
 
                 ctx_enc_dev = None
                 ctx_st_dev = None
-                if len(ctx_perm) > 0:
-                    c_start = (step_i * context_batch_size) % len(ctx_perm)
-                    c_idx = ctx_perm[c_start : c_start + context_batch_size]
-                    c_batch = [contexts[int(x)] for x in c_idx]
-                    c_raw = self._nli_tok(
-                        [c.rationale_context for c in c_batch],
-                        [c.claim for c in c_batch],
-                        padding=True,
-                        truncation=True,
+                if ctx_chunks and unpadded_ctx is not None:
+                    c_idx = ctx_chunks[step_i % len(ctx_chunks)]
+                    ctx_enc_dev, act_c, pad_c = _collate_padded_batch(
+                        unpadded_ctx,
+                        c_idx,
+                        pad_token_id=pad_id,
+                        dynamic_pad=self.dynamic_batching,
+                        pad_to_multiple_of=self.pad_to_multiple_of,
                         max_length=256,
-                        return_tensors="pt",
-                    )
-                    ctx_enc_dev = {
-                        k: v.to(self.device) for k, v in c_raw.items() if isinstance(v, torch.Tensor)
-                    }
-                    ctx_st_dev = torch.tensor(
-                        [c.stance_idx for c in c_batch],
-                        dtype=torch.long,
                         device=self.device,
+                    )
+                    train_actual_tokens += act_c
+                    train_padded_tokens += pad_c
+                    train_fixed_tokens += len(c_idx) * 256
+                    ctx_st_dev = torch.from_numpy(ctx_stance_np[c_idx]).to(
+                        self.device, non_blocking=use_cuda
                     )
 
                 optimizer.zero_grad(set_to_none=True)
@@ -2373,6 +3194,12 @@ class TrainedNeuralEpistemicVerifier:
             val_hit1 = 0.0
             val_st_f1 = 0.0
             if val_claims and max_steps is None:
+                self.prewarm_scifact_claims(
+                    val_claims,
+                    doc_top_m=5,
+                    nli_top_s=16,
+                    official_max_cand_docs=0,
+                )
                 if val_ev_pairs:
                     v_ranks: list[list[int]] = []
                     for vp in val_ev_pairs:
@@ -2382,7 +3209,7 @@ class TrainedNeuralEpistemicVerifier:
                         lo, hi = self.doc_sent_spans[did]
                         ctx_p = [self.all_sent_contextual[g] for g in range(lo, hi)]
                         r_p, s_p = self.score_joint_pairs(
-                            [(ct, vp["claim"]) for ct in ctx_p], max_length=192
+                            [(ct, vp["claim"]) for ct in ctx_p], max_length=256
                         )
                         v_ranks.append(rank_scores(0.75 * r_p + 0.25 * (1.0 - s_p[:, 2])))
                     if v_ranks and len(v_ranks) == len(val_ev_pairs):
@@ -2434,6 +3261,18 @@ class TrainedNeuralEpistemicVerifier:
         return {
             "total_steps": global_step,
             "amp_dtype": str(amp_dtype) if use_cuda else "float32",
+            "dynamic_batching": bool(self.dynamic_batching),
+            "pad_to_multiple_of": int(self.pad_to_multiple_of),
+            "attn_backend": str(getattr(self.cross_encoder, "attn_backend", "eager")),
+            "compile_active": bool(getattr(self.cross_encoder, "compile_active", False)),
+            "train_actual_tokens": int(train_actual_tokens),
+            "train_padded_tokens": int(train_padded_tokens),
+            "train_fixed_equiv_tokens": int(train_fixed_tokens),
+            "train_token_reduction_vs_fixed_x": round(
+                float(train_fixed_tokens) / float(max(1, train_padded_tokens)), 4
+            )
+            if train_padded_tokens > 0
+            else 1.0,
             "best_inner_val_composite": round(float(best_val_score), 4),
             "epoch_history": epoch_history,
         }
@@ -2476,7 +3315,7 @@ class TrainedNeuralEpistemicVerifier:
         max_cand_docs: int = 4,
     ) -> dict[str, list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]]:
         sent_pairs: list[tuple[str, str]] = []
-        claim_doc_spans: list[tuple[str, str, Any, int, int]] = []
+        claim_doc_spans: list[tuple[str, str, Any, int, int, int, int]] = []
         for c in claims:
             cid = str(c.get("id"))
             c_str = str(c["claim"])
@@ -2484,24 +3323,23 @@ class TrainedNeuralEpistemicVerifier:
                 lo, hi = self.doc_sent_spans[did]
                 if lo >= hi:
                     continue
-                claim_doc_spans.append((cid, c_str, did, lo, hi))
+                p_start = len(sent_pairs)
                 for g in range(lo, hi):
                     sent_pairs.append((self.all_sent_contextual[g], c_str))
+                claim_doc_spans.append((cid, c_str, did, lo, hi, p_start, len(sent_pairs)))
 
-        if sent_pairs:
-            self.score_joint_pairs(sent_pairs, max_length=192)
+        sent_rat_all, sent_st_all = (
+            self.score_joint_pairs(sent_pairs, max_length=256)
+            if sent_pairs
+            else (np.zeros(0, dtype=np.float64), np.zeros((0, 3), dtype=np.float64))
+        )
 
         ctx_pairs: list[tuple[str, str]] = []
-        staged: list[tuple[str, str, str, np.ndarray, np.ndarray, str]] = []
-        for cid, c_str, did, lo, hi in claim_doc_spans:
-            gids = list(range(lo, hi))
-            rat_p = np.array(
-                [self._joint_pair_cache[(self.all_sent_contextual[g], c_str)][0] for g in gids],
-                dtype=np.float64,
-            )
-            sent_st = np.vstack(
-                [self._joint_pair_cache[(self.all_sent_contextual[g], c_str)][1] for g in gids]
-            )
+        staged: list[tuple[str, np.ndarray, np.ndarray]] = []
+        for cid, c_str, did, lo, hi, p_start, p_end in claim_doc_spans:
+            _ = (lo, hi)
+            rat_p = sent_rat_all[p_start:p_end]
+            sent_st = sent_st_all[p_start:p_end]
             top_local = sorted(
                 int(i)
                 for i in np.argsort(-rat_p, kind="stable")[:3]
@@ -2513,15 +3351,17 @@ class TrainedNeuralEpistemicVerifier:
                 title, " ".join(sents[i] for i in top_local)
             )
             ctx_pairs.append((ctx_blob, c_str))
-            staged.append((cid, c_str, str(did), rat_p, sent_st, ctx_blob))
+            staged.append((cid, str(did), rat_p, sent_st))  # type: ignore[arg-type]
 
-        if ctx_pairs:
+        _, ctx_st_all = (
             self.score_joint_pairs(ctx_pairs, max_length=256)
+            if ctx_pairs
+            else (np.zeros(0, dtype=np.float64), np.zeros((0, 3), dtype=np.float64))
+        )
 
         bundles: dict[str, list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]] = {}
-        for cid, c_str, did_str, rat_p, sent_st, ctx_blob in staged:
-            ctx_st = self._joint_pair_cache[(ctx_blob, c_str)][1]
-            bundles.setdefault(cid, []).append((did_str, rat_p, sent_st, ctx_st))
+        for idx_s, (cid, did_str, rat_p, sent_st) in enumerate(staged):  # type: ignore[misc]
+            bundles.setdefault(cid, []).append((did_str, rat_p, sent_st, ctx_st_all[idx_s]))
         return bundles
 
     @staticmethod
@@ -2565,6 +3405,11 @@ class TrainedNeuralEpistemicVerifier:
         batch_size: int = 96,
         triplet_batch_size: int = 16,
         context_batch_size: int = 24,
+        dynamic_batching: bool = True,
+        dedup_cache: bool = True,
+        pad_to_multiple_of: int = 8,
+        enable_sdpa: bool = True,
+        compile_gpu: bool = False,
         max_steps: int | None = None,
         embedding_cache_dir: Path | None = None,
         local_files_only: bool = False,
@@ -2624,6 +3469,11 @@ class TrainedNeuralEpistemicVerifier:
             alpha=alpha,
             target_conflict_fpr=target_conflict_fpr,
             batch_size=batch_size,
+            dynamic_batching=dynamic_batching,
+            dedup_cache=dedup_cache,
+            pad_to_multiple_of=pad_to_multiple_of,
+            enable_sdpa=enable_sdpa,
+            compile_gpu=compile_gpu,
             embedding_cache_dir=embedding_cache_dir,
             local_files_only=local_files_only,
             seed=train_seed,
@@ -2642,6 +3492,7 @@ class TrainedNeuralEpistemicVerifier:
             inner_val_claims = []
             combiner_fit_claims = list(fit_claims)
 
+        verifier.prewarm_stage1_mining(backbone_fit_claims, top_m=5)
         mining = mine_scifact_multitask_examples(
             backbone_fit_claims,
             corpus,
@@ -2676,11 +3527,13 @@ class TrainedNeuralEpistemicVerifier:
                 seed=train_seed,
             )
 
-        verifier.clear_inference_caches()
+        verifier.reset_pair_scoring_stats(clear_cache=True)
         verifier.prewarm_scifact_claims(
             [*combiner_fit_claims, *calib_claims],
             doc_top_m=5,
             nli_top_s=24,
+            official_max_cand_docs=4,
+            include_candidate_abstracts=True,
         )
 
         def _gold_stance(c_obj: Mapping[str, Any]) -> str:
@@ -2915,6 +3768,7 @@ class TrainedNeuralEpistemicVerifier:
                 "NEI": mining.n_nei_contexts,
             },
             "optimization": optim_stats,
+            "calibration_pair_telemetry": verifier.get_pair_scoring_telemetry(),
             "alpha": verifier.alpha,
             "open_conformal_calibration": open_cal_summary,
             "candidate_conformal_calibration": cand_cal_summary,
@@ -2935,11 +3789,20 @@ class TrainedNeuralEpistemicVerifier:
         doc_top_m: int = 5,
     ) -> dict[str, Any]:
         """Evaluate oracle ranking, open-corpus RRF, Official SciFact F1, and Mondrian conformal sets."""
+        t_eval0 = time.perf_counter()
         ev_claims = [c for c in claims if c.get("evidence")]
         pairs = build_pairs(ev_claims, self.corpus, strict=True)
         noinfo_pairs = build_noinfo_pairs(claims, self.corpus, strict=False)
 
-        self.prewarm_scifact_claims(claims, doc_top_m=doc_top_m, nli_top_s=24)
+        if claims:
+            self.encode_queries_cached([str(c["claim"]) for c in claims])
+
+        self.prewarm_scifact_claims(
+            claims,
+            doc_top_m=doc_top_m,
+            nli_top_s=24,
+            official_max_cand_docs=4,
+        )
         off_doc_bundles = self._build_official_doc_bundles(claims, max_cand_docs=4)
         official_preds = self._predict_official_scifact_with_thresholds(
             claims,
@@ -2963,7 +3826,7 @@ class TrainedNeuralEpistemicVerifier:
             )
             bge_ranks.append(rank_scores(d_cos))
 
-            rat_p, st_p = self.score_joint_pairs([(ct, p["claim"]) for ct in ctx_p], max_length=192)
+            rat_p, st_p = self.score_joint_pairs([(ct, p["claim"]) for ct in ctx_p], max_length=256)
             bm25_n = self.sent_bm25.score_indexed_normalized(p["claim"], gids)
             comb = (
                 0.62 * rat_p
@@ -3142,7 +4005,184 @@ class TrainedNeuralEpistemicVerifier:
                 },
                 "coverage_by_class_detail": cov_ci_by_class,
             },
+            "eval_wall_time_s": round(time.perf_counter() - t_eval0, 4),
+            "pair_scoring_telemetry": self.get_pair_scoring_telemetry(),
             "training_provenance": dict(self.training_provenance),
+        }
+
+    def benchmark_scifact_squeeze(
+        self,
+        claims: Sequence[Mapping[str, Any]],
+        *,
+        top_k: int = 3,
+        doc_top_m: int = 5,
+    ) -> dict[str, Any]:
+        """Benchmark Before (fixed `max_length=256`, unsorted, multi-pass) vs After (`pad-to-batch-max` + SDPA + single-pass dedup cache)."""
+        import gc
+
+        if not claims:
+            return {}
+
+        # Prewarm frozen Stage-1 BGE embeddings once so both Before & After measure cross-encoder + eval strictly
+        self.prewarm_stage1_mining(claims, top_m=max(5, int(doc_top_m)))
+
+        prev_dyn = self.dynamic_batching
+        prev_dedup = self.dedup_cache
+        has_fast_toggle = hasattr(self.cross_encoder, "set_fast_kernel_mode")
+        prev_fast = bool(getattr(self.cross_encoder, "_fast_kernel_mode", True))
+
+        def _read_current_mem_mb() -> tuple[float, float]:
+            vram = 0.0
+            if self.backbone_mode != "tiny_numpy" and is_neural_backend_available():
+                import torch
+
+                if torch.cuda.is_available() and self.device.startswith("cuda"):
+                    vram = float(torch.cuda.max_memory_allocated()) / (1024.0 * 1024.0)
+            rss = 0.0
+            proc_status = Path("/proc/self/status")
+            if proc_status.is_file():
+                try:
+                    for line in proc_status.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("VmRSS:"):
+                            parts = line.split()
+                            if len(parts) >= 2:
+                                rss = float(parts[1]) / 1024.0
+                            break
+                except OSError:
+                    rss = 0.0
+            return vram, rss
+
+        try:
+            # --- 1. BEFORE: Fixed max_length=256, unsorted, eager + output_hidden_states=True, multi-pass ---
+            self.dynamic_batching = False
+            self.dedup_cache = False
+            if has_fast_toggle:
+                self.cross_encoder.set_fast_kernel_mode(False)
+            self.reset_pair_scoring_stats(clear_cache=True)
+            gc.collect()
+            if self.backbone_mode != "tiny_numpy" and is_neural_backend_available():
+                import torch
+
+                if torch.cuda.is_available() and self.device.startswith("cuda"):
+                    torch.cuda.reset_peak_memory_stats()
+
+            t_b0 = time.perf_counter()
+            eval_before = self.evaluate_scifact_split(claims, top_k=top_k, doc_top_m=doc_top_m)
+            wall_before = max(time.perf_counter() - t_b0, 1e-9)
+            tel_before = self.get_pair_scoring_telemetry()
+            vram_before, rss_before = _read_current_mem_mb()
+
+            # --- 2. AFTER: Length-sorted dynamic pad-to-batch-max (multiple of 8), SDPA, inference_mode, single-pass dedup ---
+            self.dynamic_batching = True
+            self.dedup_cache = True
+            if has_fast_toggle:
+                self.cross_encoder.set_fast_kernel_mode(True)
+            self.reset_pair_scoring_stats(clear_cache=True)
+            gc.collect()
+            if self.backbone_mode != "tiny_numpy" and is_neural_backend_available():
+                import torch
+
+                if torch.cuda.is_available() and self.device.startswith("cuda"):
+                    torch.cuda.reset_peak_memory_stats()
+
+            t_a0 = time.perf_counter()
+            eval_after = self.evaluate_scifact_split(claims, top_k=top_k, doc_top_m=doc_top_m)
+            wall_after = max(time.perf_counter() - t_a0, 1e-9)
+            tel_after = self.get_pair_scoring_telemetry()
+            vram_after, rss_after = _read_current_mem_mb()
+        finally:
+            self.dynamic_batching = prev_dyn
+            self.dedup_cache = prev_dedup
+            if has_fast_toggle:
+                self.cross_encoder.set_fast_kernel_mode(prev_fast)
+
+        n_c = max(1, len(claims))
+        req_b = int(tel_before["pair_requests_total"])
+        req_a = int(tel_after["pair_requests_total"])
+        eff_pps_before = float(req_b) / wall_before
+        eff_pps_after = float(req_a) / wall_after
+        ms_claim_before = 1000.0 * wall_before / float(n_c)
+        ms_claim_after = 1000.0 * wall_after / float(n_c)
+        raw_pps_before = float(tel_before["raw_kernel_pairs_per_sec"])
+        raw_pps_after = float(tel_after["raw_kernel_pairs_per_sec"])
+        peak_mem_before = vram_before if vram_before > 0.0 else float(tel_before["peak_batch_tensor_mb"])
+        peak_mem_after = vram_after if vram_after > 0.0 else float(tel_after["peak_batch_tensor_mb"])
+
+        hit1_diff = abs(
+            float(eval_before["oracle_rationale_ranking"]["neural_nli_reranker"]["hit@1"])
+            - float(eval_after["oracle_rationale_ranking"]["neural_nli_reranker"]["hit@1"])
+        )
+        sent_f1_diff = abs(
+            float(eval_before["official_scifact_metrics"]["sentence_label"]["f1"])
+            - float(eval_after["official_scifact_metrics"]["sentence_label"]["f1"])
+        )
+        stance_f1_diff = abs(
+            float(eval_before["stance_verification_3way"]["neural_nli_macro_f1"])
+            - float(eval_after["stance_verification_3way"]["neural_nli_macro_f1"])
+        )
+        cov_diff = abs(
+            float(eval_before["split_conformal_90"]["empirical_coverage"])
+            - float(eval_after["split_conformal_90"]["empirical_coverage"])
+        )
+
+        return {
+            "n_claims_benchmarked": len(claims),
+            "device": self.device,
+            "before_unsqueezed": {
+                "mode": "fixed_max_length_256_unsorted_multipass_eager",
+                "eval_wall_time_s": round(wall_before, 4),
+                "ms_per_claim": round(ms_claim_before, 3),
+                "effective_eval_pairs_per_sec": round(eff_pps_before, 2),
+                "raw_kernel_pairs_per_sec": round(raw_pps_before, 2),
+                "peak_activation_or_vram_mb": round(peak_mem_before, 2),
+                "peak_vram_mb": round(vram_before, 2),
+                "vm_rss_mb": round(rss_before, 2),
+                **tel_before,
+            },
+            "after_r01_squeezed": {
+                "mode": "length_sorted_dynamic_pad8_sdpa_inference_mode_single_pass_dedup",
+                "eval_wall_time_s": round(wall_after, 4),
+                "ms_per_claim": round(ms_claim_after, 3),
+                "effective_eval_pairs_per_sec": round(eff_pps_after, 2),
+                "raw_kernel_pairs_per_sec": round(raw_pps_after, 2),
+                "peak_activation_or_vram_mb": round(peak_mem_after, 2),
+                "peak_vram_mb": round(vram_after, 2),
+                "vm_rss_mb": round(rss_after, 2),
+                **tel_after,
+            },
+            "speedup_summary": {
+                "eval_wall_speedup_x": round(wall_before / wall_after, 3),
+                "ms_per_claim_before": round(ms_claim_before, 3),
+                "ms_per_claim_after": round(ms_claim_after, 3),
+                "effective_pairs_per_sec_speedup_x": round(
+                    eff_pps_after / max(eff_pps_before, 1e-9), 3
+                ),
+                "raw_kernel_pairs_per_sec_speedup_x": round(
+                    raw_pps_after / max(raw_pps_before, 1e-9), 3
+                ),
+                "padded_token_reduction_x": round(
+                    float(tel_before["padded_tokens"])
+                    / float(max(1, int(tel_after["padded_tokens"]))),
+                    3,
+                ),
+                "duplicate_pair_forwards_eliminated": int(
+                    int(tel_before["unique_pairs_scored"]) - int(tel_after["unique_pairs_scored"])
+                ),
+                "peak_activation_memory_reduction_x": round(
+                    peak_mem_before / max(peak_mem_after, 1e-9), 3
+                )
+                if peak_mem_after > 0.0
+                else 1.0,
+            },
+            "parity_audit": {
+                "oracle_hit1_abs_diff": round(hit1_diff, 8),
+                "official_sentence_label_f1_abs_diff": round(sent_f1_diff, 8),
+                "stance_3way_macro_f1_abs_diff": round(stance_f1_diff, 8),
+                "conformal_coverage_90_abs_diff": round(cov_diff, 8),
+                "exact_metric_parity": bool(
+                    max(hit1_diff, sent_f1_diff, stance_f1_diff, cov_diff) <= 1e-6
+                ),
+            },
         }
 
     def evaluate_pubmedqa_domain_calibrated_split(
