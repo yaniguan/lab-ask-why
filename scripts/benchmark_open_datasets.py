@@ -536,7 +536,10 @@ def _evaluate_candidate_verification_records(
     n_by_cls: dict[str, list[bool]] = {lab: [] for lab in eval_labels}
 
     if neural_verifier is not None and items:
-        neural_verifier.prewarm_candidate_items(items, nli_top_s=4)
+        neural_verifier.prewarm_candidate_items(
+            items,
+            nli_top_s=int(getattr(neural_verifier, "default_nli_top_s", 4)),
+        )
 
     for it in items:
         claim = str(it["claim"])

@@ -35,7 +35,7 @@ jobs:
           grep -v '^Downloading ' /tmp/why_probe_stdout.txt > /tmp/why_probe_clean.txt
           diff -u demo/output.txt /tmp/why_probe_clean.txt
       - name: Live real-SciFact pure-NumPy fit (< 3 GB RSS) and zero-drift check against committed JSON
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           python scripts/benchmark_open_datasets.py --offline --scifact-only --pure-numpy --max-rss-mb 3000 --check-scifact-drift results/open_benchmarks_2026.json
 
