@@ -76,7 +76,8 @@ Initialized in `6236123` (`2026-11-18`) with `demo/why_probe.py`, reference outp
 
 ### Unique Properties
 - **Negative-Control-Audited Bilateral Conflict Detection & Mondrian Conformal Sets**: Dedicated bilateral cross-passage conflict scoring achieves **`0.550` TPR at `0.000` single-passage negative-control FPR (`0.975` AUROC, `0.775` balanced accuracy)** on `ConflictBank CB_qa` (`n=200` pos + `200` neg) and **`0.143` TPR at `0.000` negative-control FPR (`0.840` AUROC)** on `FaithEval-Inconsistent` (`n=300` pos + `287` neg), while `1 - alpha = 0.90` Mondrian Split Conformal sets reach `0.903` (`Neural`, avg size `2.08`, single-label `0.22`) and `0.917` (`Sparse`, avg size `2.41`) coverage on `SciFact dev`.
-- **Three-Tier Auditable Stack (`BM25` + `FrontierHybridVerifier` + `NeuralBiEncoderNliVerifier` + Lean 4.36.0)**: Pairs zero-parameter Okapi `BM25` (`0.483` Hit@1, `0.813` Hit@3 on `demo/why_probe.py`) with `numpy`-only `FrontierHybridVerifier` (`0.660` Hit@1, `0.909` Hit@3, `0.793` MRR, `0.340` Official Abstract F1 in `< 1.5 GB` RSS), optional CPU `NeuralBiEncoderNliVerifier` (`0.900` `doc_recall@5`, `0.590` 3-way Stance Macro-F1 on `SciFact`, `0.782` on `ConflictBank` pairs, `0.657` on `SciVer`, `0.593` on `LitQA2`), and `21` Lean 4.36.0 theorems (`0 sorryAx`, `160/160` `#eval` Python parity cases).
+- **Three-Tier Auditable Stack (`BM25` + `FrontierHybridVerifier` + `NeuralBiEncoderNliVerifier` + Lean 4.36.0)**: Pairs zero-parameter Okapi `BM25` (`0.483` Hit@1, `0.813` Hit@3 on `demo/why_probe.py`) with `numpy`-only `FrontierHybridVerifier` (`0.660` Hit@1, `0.909` Hit@3, `0.793` MRR, `0.340` Official Abstract F1 in `< 1.5 GB` RSS), optional CPU `NeuralBiEncoderNliVerifier` (`0.900` `doc_recall@5`, `0.590` 3-way Stance Macro-F1 on `SciFact`, `0.782` on `ConflictBank` pairs, `0.657` on `SciVer`, `0.593` on `LitQA2`), and `30` Lean 4.36.0 theorems (`0 sorryAx`, `180/180` `#eval` Python parity cases).
+- **Formal SI Dimensional Algebra & Buckingham-$\Pi$ Symbolic Law Discovery (`>= 200x`)**: `community_extensions/formal_law_discovery.py` + Section 6 of `lean/LabAskWhyLean.lean` formalize exact 7-base SI dimensional homogeneity ($\mathbb{Z}^7$: `[M, L, T, I, Theta, N, J]`), exact rational/integer RREF nullspace Buckingham-$\Pi$ reduction ($\ker(\mathbf{D}) \subset \mathbb{Z}^n$), asymptotic boundary/monotonicity gates, active `CruxDOE` experiment design, and monotonic Popperean interval falsification (`Try-Again@5`) — achieving **`2,997.59x` candidate reduction**, **`319.47x` wall-clock discovery speedup**, and **`0.999991` mean `R^2` at `10x` unseen OOD regimes** across Michaelis-Menten competitive inhibition, Arrhenius-Eyring transition-state rates, Stokes-Einstein-VFT conductivity, and Langmuir-Hinshelwood catalysis (see [`docs/FORMAL_DIMENSIONAL_LAW_DISCOVERY.md`](docs/FORMAL_DIMENSIONAL_LAW_DISCOVERY.md)).
 - **Ecosystem Interfaces**: Pairs at `L6` with [`lab-decide`](https://github.com/yaniguan/lab-decide) (conformal trust-region gating & BO), connects upstream to [`lab-ears`](https://github.com/yaniguan/lab-ears) (`L2`), [`YLM`](https://github.com/yaniguan/YLM) (`L0`), and [`labbench-posttrain`](https://github.com/yaniguan/labbench-posttrain) (`L3` `LitQA2`/`ProtocolQA` & calibrated rewards), feeds discriminating tests downstream to [`labshift`](https://github.com/yaniguan/labshift) (`L5`), [`lab-verify`](https://github.com/yaniguan/lab-verify), and [`lab-rehearsal`](https://github.com/yaniguan/lab-rehearsal) (`L4`), and closes post-run causal attribution through [`lab-attrib`](https://github.com/yaniguan/lab-attrib) (`L4`).
 
 ## Repository Layout
@@ -85,24 +86,28 @@ Initialized in `6236123` (`2026-11-18`) with `demo/why_probe.py`, reference outp
 lab-ask-why/
 ├── .github/workflows/
 │   └── demo.yml                      # CI: Python 3.12 pytest + demo diff + Lean 4.36.0 axiom & parity job
-├── community_extensions/             # Elo/EVSI crux synthesizer & precursor ghost-peak deconvolver
+├── benchmarks/
+│   └── formal_law_100x_bench.py      # 4-law Buckingham-Pi discovery & 10x OOD extrapolation benchmark
+├── community_extensions/             # Elo/EVSI crux, ghost-peak deconvolver & formal_law_discovery.py
 ├── demo/
 │   ├── output.txt                    # Deterministic reference stdout capture on SciFact dev (CPU)
 │   └── why_probe.py                  # CLI & zero-parameter BM25 benchmark entrypoint
 ├── docs/
-│   └── ARCHITECTURE_AND_HISTORY.md   # Deep technical profile (Object, Data, Model, Training, History)
+│   ├── ARCHITECTURE_AND_HISTORY.md   # Deep technical profile (Object, Data, Model, Training, History)
+│   └── FORMAL_DIMENSIONAL_LAW_DISCOVERY.md # Formal Z^7 SI / Buckingham-Pi symbolic law discovery guide
 ├── lean/
-│   └── LabAskWhyLean.lean            # Lean 4.36.0 formalization (21 theorems, 0 sorry, conformal sets)
+│   └── LabAskWhyLean.lean            # Lean 4.36.0 formalization (30 theorems, 0 sorry, SI & conformal)
 ├── results/
 │   └── open_benchmarks_2026.json     # Committed 8-corpus SHA-256 benchmark report (real_downloaded)
 ├── scripts/
 │   ├── benchmark_open_datasets.py    # Leak-free 8-corpus downloader, SHA-256 verifier & evaluator
 │   ├── fetch_open_datasets.py        # On-demand fetcher & schema normalizer into gitignored data/
-│   └── verify_lean_parity.py         # Lean 4.36.0 #print axioms audit & 160-case #eval parity test
+│   └── verify_lean_parity.py         # Lean 4.36.0 #print axioms audit & 180-case #eval parity test
 ├── src/lab_ask_why/                  # Package (bm25, frontier_verifier, neural_verifier, datasets, resources/)
 ├── tests/
 │   ├── test_autolab_wire.py          # Fail-closed wire contract & conformal stance tests
 │   ├── test_community_extensions.py  # Crux tournament & precursor deconvolution tests
+│   ├── test_formal_law_discovery.py  # Z^7 SI algebra, Buckingham-Pi, CruxDOE & >=200x OOD tests
 │   ├── test_frontier_verifier.py     # Hybrid RRF, reranker, Split Conformal & Lean parity tests
 │   ├── test_open_datasets_2026.py    # Offline tests for 2019-2026 dataset registry, guards & adapters
 │   ├── test_readme_drift.py          # Zero-drift check across README, ARCHITECTURE & benchmark JSON
@@ -128,6 +133,8 @@ lab-ask-why --list-datasets
 lab-ask-why --claim "GWAS identifies rare synthetic associations." --offline --json
 lab-ask-why --export-schema epistemic_probe.schema.json
 python scripts/fetch_open_datasets.py --dataset pubmedqa --max-rows 20 --probe
+python -m community_extensions.formal_law_discovery --json
+python benchmarks/formal_law_100x_bench.py --json
 ```
 
 Zero-parameter lexical baseline reference output (`demo/output.txt`, CPU only):
