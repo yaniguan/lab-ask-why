@@ -27,9 +27,17 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LEAN_DIR = REPO_ROOT / "lean"
 SRC_DIR = REPO_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+for _p in (REPO_ROOT, SRC_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+from community_extensions.formal_law_discovery import (  # noqa: E402
+    DIM_ZERO,
+    Dim7,
+    SymbolicDimExpr,
+    check_expr_dim,
+    run_try_again_elimination_scaled,
+)
 from lab_ask_why.schema import (  # noqa: E402
     attribute_assay_outcome_permille,
     check_ask_why_permille,
@@ -61,6 +69,15 @@ ALL_THEOREMS: tuple[str, ...] = (
     "LabAskWhyLean.conformalStanceSet_nonempty",
     "LabAskWhyLean.conformal_quantile_covers_support",
     "LabAskWhyLean.dual_conformal_evidence_emits_conflict_set",
+    "LabAskWhyLean.dimMul_comm",
+    "LabAskWhyLean.dimMul_assoc",
+    "LabAskWhyLean.dimDiv_self_dimensionless",
+    "LabAskWhyLean.dimPow_zero_dimensionless",
+    "LabAskWhyLean.dimPow_mul_distrib",
+    "LabAskWhyLean.transcendental_arg_must_be_dimensionless",
+    "LabAskWhyLean.inhomogeneous_sum_denied",
+    "LabAskWhyLean.falsified_law_eliminated_monotonically",
+    "LabAskWhyLean.surviving_laws_consistent_with_all_data",
 )
 
 _DEPENDS_RE = re.compile(r"^'([^']+)' depends on axioms: \[([^\]]*)\]\s*$")
@@ -255,12 +272,212 @@ def _build_160_parity_cases(seed: int = 20261127) -> tuple[list[str], list[str]]
     return lean_exprs, py_expected
 
 
+def _lean_dim7(d: Dim7) -> str:
+    return (
+        f"{{ m := ({d.m} : Int), l := ({d.l} : Int), t := ({d.t} : Int), "
+        f"i := ({d.i} : Int), theta := ({d.theta} : Int), n := ({d.n} : Int), j := ({d.j} : Int) }}"
+    )
+
+
+def _fmt_py_dim_opt(d: Dim7 | None) -> str:
+    if d is None:
+        return "DIM:NONE"
+    return f"DIM:{d.m}:{d.l}:{d.t}:{d.i}:{d.theta}:{d.n}:{d.j}"
+
+
+def _build_20_dim_falsification_parity_cases() -> tuple[list[str], list[str]]:
+    """Build 20 differential test cases for Section 6 (`Dim7`, `checkExprDim`, `runTryAgainElimination`)."""
+    lean_exprs: list[str] = []
+    py_expected: list[str] = []
+
+    d_energy = Dim7(1, 2, -2, 0, 0, -1, 0)
+    d_r = Dim7(1, 2, -2, 0, -1, -1, 0)
+    d_temp = Dim7(0, 0, 0, 0, 1, 0, 0)
+    d_conc = Dim7(0, -3, 0, 0, 0, 1, 0)
+    d_rate = Dim7(0, -3, -1, 0, 0, 1, 0)
+    d_h = Dim7(1, 2, -1, 0, 0, 0, 0)
+    d_kb = Dim7(1, 2, -2, 0, -1, 0, 0)
+
+    expr_pairs: list[tuple[SymbolicDimExpr, str]] = [
+        # 1. Valid Arrhenius exp(-Ea / (R*T)) -> dimensionless
+        (
+            SymbolicDimExpr(
+                "exp",
+                left=SymbolicDimExpr(
+                    "div",
+                    left=SymbolicDimExpr("var", 0, d_energy),
+                    right=SymbolicDimExpr(
+                        "mul",
+                        left=SymbolicDimExpr("var", 1, d_r),
+                        right=SymbolicDimExpr("var", 2, d_temp),
+                    ),
+                ),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.trans .exp "
+            f"(.div (.var 0 {_lean_dim7(d_energy)}) (.mul (.var 1 {_lean_dim7(d_r)}) (.var 2 {_lean_dim7(d_temp)})))",
+        ),
+        # 2. Invalid exp(T) -> NONE
+        (
+            SymbolicDimExpr("exp", left=SymbolicDimExpr("var", 2, d_temp)),
+            f"LabAskWhyLean.SymbolicDimExpr.trans .exp (.var 2 {_lean_dim7(d_temp)})",
+        ),
+        # 3. Invalid log(conc) -> NONE
+        (
+            SymbolicDimExpr("log", left=SymbolicDimExpr("var", 0, d_conc)),
+            f"LabAskWhyLean.SymbolicDimExpr.trans .log (.var 0 {_lean_dim7(d_conc)})",
+        ),
+        # 4. Valid log(S / K_m) -> dimensionless
+        (
+            SymbolicDimExpr(
+                "log",
+                left=SymbolicDimExpr(
+                    "div",
+                    left=SymbolicDimExpr("var", 0, d_conc),
+                    right=SymbolicDimExpr("var", 1, d_conc),
+                ),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.trans .log "
+            f"(.div (.var 0 {_lean_dim7(d_conc)}) (.var 1 {_lean_dim7(d_conc)}))",
+        ),
+        # 5. Inhomogeneous sum Energy + Temp -> NONE
+        (
+            SymbolicDimExpr(
+                "add",
+                left=SymbolicDimExpr("var", 0, d_energy),
+                right=SymbolicDimExpr("var", 2, d_temp),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.add (.var 0 {_lean_dim7(d_energy)}) (.var 2 {_lean_dim7(d_temp)})",
+        ),
+        # 6. Inhomogeneous sub Rate - Conc -> NONE
+        (
+            SymbolicDimExpr(
+                "sub",
+                left=SymbolicDimExpr("var", 0, d_rate),
+                right=SymbolicDimExpr("var", 1, d_conc),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.sub (.var 0 {_lean_dim7(d_rate)}) (.var 1 {_lean_dim7(d_conc)})",
+        ),
+        # 7. Homogeneous sum S + K_m -> Conc
+        (
+            SymbolicDimExpr(
+                "add",
+                left=SymbolicDimExpr("var", 0, d_conc),
+                right=SymbolicDimExpr("var", 1, d_conc),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.add (.var 0 {_lean_dim7(d_conc)}) (.var 1 {_lean_dim7(d_conc)})",
+        ),
+        # 8. Eyring prefactor (k_B * T) / h -> s^-1 [0,0,-1,0,0,0,0]
+        (
+            SymbolicDimExpr(
+                "div",
+                left=SymbolicDimExpr(
+                    "mul",
+                    left=SymbolicDimExpr("var", 0, d_kb),
+                    right=SymbolicDimExpr("var", 1, d_temp),
+                ),
+                right=SymbolicDimExpr("var", 2, d_h),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.div (.mul (.var 0 {_lean_dim7(d_kb)}) (.var 1 {_lean_dim7(d_temp)})) (.var 2 {_lean_dim7(d_h)})",
+        ),
+        # 9. Michaelis-Menten V_max * S / (K_m + S) -> Molar rate
+        (
+            SymbolicDimExpr(
+                "div",
+                left=SymbolicDimExpr(
+                    "mul",
+                    left=SymbolicDimExpr("var", 0, d_rate),
+                    right=SymbolicDimExpr("var", 1, d_conc),
+                ),
+                right=SymbolicDimExpr(
+                    "add",
+                    left=SymbolicDimExpr("var", 2, d_conc),
+                    right=SymbolicDimExpr("var", 1, d_conc),
+                ),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.div "
+            f"(.mul (.var 0 {_lean_dim7(d_rate)}) (.var 1 {_lean_dim7(d_conc)})) "
+            f"(.add (.var 2 {_lean_dim7(d_conc)}) (.var 1 {_lean_dim7(d_conc)}))",
+        ),
+        # 10. Power Conc^0 -> dimensionless
+        (
+            SymbolicDimExpr("pow", left=SymbolicDimExpr("var", 0, d_conc), exponent=0),
+            f"LabAskWhyLean.SymbolicDimExpr.pow (.var 0 {_lean_dim7(d_conc)}) 0",
+        ),
+        # 11. Power Conc^-2 -> [0, 6, 0, 0, 0, -2, 0]
+        (
+            SymbolicDimExpr("pow", left=SymbolicDimExpr("var", 0, d_conc), exponent=-2),
+            f"LabAskWhyLean.SymbolicDimExpr.pow (.var 0 {_lean_dim7(d_conc)}) (-2 : Int)",
+        ),
+        # 12. Valid 1 + S / K_m -> dimensionless
+        (
+            SymbolicDimExpr(
+                "add",
+                left=SymbolicDimExpr("const", 0, DIM_ZERO),
+                right=SymbolicDimExpr(
+                    "div",
+                    left=SymbolicDimExpr("var", 0, d_conc),
+                    right=SymbolicDimExpr("var", 1, d_conc),
+                ),
+            ),
+            f"LabAskWhyLean.SymbolicDimExpr.add .constDimless (.div (.var 0 {_lean_dim7(d_conc)}) (.var 1 {_lean_dim7(d_conc)}))",
+        ),
+    ]
+
+    for py_e, l_e in expr_pairs:
+        py_expected.append(_fmt_py_dim_opt(check_expr_dim(py_e)))
+        lean_exprs.append(
+            f"(match LabAskWhyLean.checkExprDim ({l_e}) with "
+            f"| none => \"DIM:NONE\" "
+            f"| some d => s!\"DIM:{{d.m}}:{{d.l}}:{{d.t}}:{{d.i}}:{{d.theta}}:{{d.n}}:{{d.j}}\")"
+        )
+
+    # 8 multi-round Popperean falsification parity cases (`12 + 8 = 20`)
+    rng = np.random.default_rng(20261205)
+    for r_i in range(8):
+        pool = [1, 2, 3, 4]
+        obs = [
+            (0, int(rng.integers(80, 120)), int(rng.integers(5, 18))),
+            (1, int(rng.integers(150, 220)), int(rng.integers(8, 22))),
+            (2, int(rng.integers(250, 340)), int(rng.integers(10, 25))),
+        ]
+        preds: dict[tuple[int, int], tuple[int, int]] = {}
+        lean_branches: list[str] = []
+        for h in pool:
+            for d_id, y_o, _ in obs:
+                if (h + r_i + d_id) % 3 == 0:
+                    lo, hi = y_o + 40, y_o + 60
+                else:
+                    lo, hi = y_o - 4, y_o + 4
+                preds[(h, d_id)] = (lo, hi)
+                lean_branches.append(
+                    f"if h == {h} && dId == {d_id} then {{ predLo := ({lo} : Int), predHi := ({hi} : Int) }}"
+                )
+        surv_py = run_try_again_elimination_scaled(pool, obs, preds)
+        py_expected.append("FALS:" + "-".join(str(x) for x in surv_py))
+
+        eval_fn_lean = (
+            "(fun h dId => "
+            + " else ".join(lean_branches)
+            + " else { predLo := 0, predHi := 0 })"
+        )
+        obs_lean = ", ".join(
+            f"{{ datumId := {d_id}, yObsScaled := ({y_o} : Int), sigmaScaled := {sig} }}"
+            for d_id, y_o, sig in obs
+        )
+        lean_exprs.append(
+            f"(let surv := LabAskWhyLean.runTryAgainElimination {eval_fn_lean} [1, 2, 3, 4] [{obs_lean}]; "
+            f"\"FALS:\" ++ String.intercalate \"-\" (surv.map toString))"
+        )
+
+    return lean_exprs, py_expected
+
+
 def run_lean_verification(
     *,
     lake_bin: str | None = None,
     clean_after: bool = False,
 ) -> dict[str, Any]:
-    """Build `LabAskWhyLean`, audit `#print axioms`, and verify 160 `#eval` parity cases."""
+    """Build `LabAskWhyLean`, audit `#print axioms`, and verify 180 `#eval` parity cases."""
     lake = _resolve_lake_bin(lake_bin)
 
     build_proc = subprocess.run(
@@ -277,6 +494,9 @@ def run_lean_verification(
         )
 
     lean_exprs, py_expected = _build_160_parity_cases()
+    dim_lean, dim_py = _build_20_dim_falsification_parity_cases()
+    lean_exprs = lean_exprs + dim_lean
+    py_expected = py_expected + dim_py
     assert len(lean_exprs) >= 100
 
     harness_lines = ["import LabAskWhyLean", ""]

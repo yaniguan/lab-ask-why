@@ -110,11 +110,12 @@ For reference, the standalone zero-parameter lexical demo (`python demo/why_prob
 
 ## 6. Formal Lean 4.36.0 Verification (`lean/LabAskWhyLean.lean`)
 
-`lean/LabAskWhyLean.lean` (`21` theorems, `0 sorry`, standard Lean axioms `propext`, `Classical.choice`, `Quot.sound` only -- audited in CI by `scripts/verify_lean_parity.py` across `160` `#eval` Python parity test cases) formally verifies:
+`lean/LabAskWhyLean.lean` (`30` theorems, `0 sorry`, standard Lean axioms `propext`, `Classical.choice`, `Quot.sound` only -- audited in CI by `scripts/verify_lean_parity.py` across `180` `#eval` Python parity test cases) formally verifies:
 1. **`checkAskWhy` & Abstention/Crux Invariants**: `checkAskWhy_ok_iff`, `contested_claim_requires_experiment`, `below_noinfo_always_abstains`, `empty_rationale_always_rejected`, and `floor_permille_preserves_abstention`.
 2. **Precursor Ghost-Peak & Characterization Safeguard**: `corrupted_run_never_poisons_memory`, `unidentifiable_spectrum_never_certified`, `ceil_permille_preserves_violation`, `certified_negative_sound`, and `certified_positive_sound`.
 3. **Multi-Claim Campaign Consistency (`EpistemicGraph`)**: `checkEpistemicGraph_none_iff`, `entailment_conflict_requires_experiment`, `entailment_conflict_without_experiment_rejected`, and `mutual_exclusion_conflict_requires_experiment`.
 4. **Split-Conformal 3-Way Stance Sets (`ConformalStanceSet`)**: `conformalStanceSet_nonempty`, `conformal_quantile_covers_support`, and `dual_conformal_evidence_emits_conflict_set`.
+5. **Exact 7-Base SI Dimensional Algebra (`Dim7` over `Z^7`) & Monotonic Popperean Falsification**: `dimMul_comm`, `dimMul_assoc`, `dimDiv_self_dimensionless`, `dimPow_zero_dimensionless`, `dimPow_mul_distrib`, `transcendental_arg_must_be_dimensionless`, `inhomogeneous_sum_denied`, `falsified_law_eliminated_monotonically`, and `surviving_laws_consistent_with_all_data` (paired with `community_extensions/formal_law_discovery.py` and `docs/FORMAL_DIMENSIONAL_LAW_DISCOVERY.md`).
 
 ---
 
