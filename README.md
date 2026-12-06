@@ -87,7 +87,7 @@ lab-ask-why/
 ├── .github/workflows/
 │   └── demo.yml                      # CI: Python 3.12 pytest + demo diff + Lean 4.36.0 axiom & parity job
 ├── benchmarks/
-│   └── formal_law_100x_bench.py      # 4-law Buckingham-Pi discovery & 10x OOD extrapolation benchmark
+│   └── formal_law_discovery_bench.py      # 4-law Buckingham-Pi discovery & 10x OOD extrapolation benchmark
 ├── community_extensions/             # Elo/EVSI crux, ghost-peak deconvolver & formal_law_discovery.py
 ├── demo/
 │   ├── output.txt                    # Deterministic reference stdout capture on SciFact dev (CPU)
@@ -134,7 +134,7 @@ lab-ask-why --claim "GWAS identifies rare synthetic associations." --offline --j
 lab-ask-why --export-schema epistemic_probe.schema.json
 python scripts/fetch_open_datasets.py --dataset pubmedqa --max-rows 20 --probe
 python -m community_extensions.formal_law_discovery --json
-python benchmarks/formal_law_100x_bench.py --json
+python benchmarks/formal_law_discovery_bench.py --json
 ```
 
 Zero-parameter lexical baseline reference output (`demo/output.txt`, CPU only):

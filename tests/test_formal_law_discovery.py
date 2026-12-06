@@ -45,11 +45,11 @@ from community_extensions.formal_law_discovery import (  # noqa: E402
 
 
 def _load_bench_module():
-    bench_path = REPO_ROOT / "benchmarks" / "formal_law_100x_bench.py"
-    spec = importlib.util.spec_from_file_location("formal_law_100x_bench", bench_path)
+    bench_path = REPO_ROOT / "benchmarks" / "formal_law_discovery_bench.py"
+    spec = importlib.util.spec_from_file_location("formal_law_discovery_bench", bench_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["formal_law_100x_bench"] = mod
+    sys.modules["formal_law_discovery_bench"] = mod
     spec.loader.exec_module(mod)
     return mod
 

@@ -517,7 +517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
     else:
         print(
-            f"[formal_law_100x_bench] Laws={summary['n_physical_laws']} | "
+            f"[formal_law_discovery_bench] Laws={summary['n_physical_laws']} | "
             f"Candidates={summary['formal_total_candidates']} vs "
             f"{summary['unpruned_total_candidates']:,} "
             f"({summary['candidate_evaluation_speedup_x']:.1f}x reduction) | "

@@ -42,7 +42,7 @@ All `9` new theorems in Section 6 (`30` total theorems in `LabAskWhyLean.lean`) 
 python -m community_extensions.formal_law_discovery --json
 
 # Run 4-law discovery & 10x OOD extrapolation benchmark
-python benchmarks/formal_law_100x_bench.py --json
+python benchmarks/formal_law_discovery_bench.py --json
 
 # Verify all 30 Lean 4.36.0 theorems + 180/180 Python differential parity checks
 python scripts/verify_lean_parity.py --clean
