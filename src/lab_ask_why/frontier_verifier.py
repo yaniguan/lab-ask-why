@@ -2205,6 +2205,7 @@ class FrontierHybridVerifier:
         cal_labels_list: list[str] = []
         cand_cal_probs: list[np.ndarray] = []
         cand_cal_labels: list[str] = []
+        cand_cal_claims: list[str] = []
         neg_conflict_scores: list[float] = []
 
         for c in calib_claims:
@@ -2244,6 +2245,7 @@ class FrontierHybridVerifier:
                     )
                     cand_cal_probs.append(dp_vec)
                     cand_cal_labels.append(p_lab)
+                    cand_cal_claims.append(claim_str)
                     if len(abs_sents) >= 2:
                         neg_conflict_scores.append(
                             verifier.score_bilateral_conflict(claim_str, abs_sents)["conflict_score"]
@@ -2272,6 +2274,7 @@ class FrontierHybridVerifier:
                         )
                         cand_cal_probs.append(dp_vec)
                         cand_cal_labels.append("NEI")
+                        cand_cal_claims.append(claim_str)
 
         conformal_summary: dict[str, float] = {}
         cand_conformal_summary: dict[str, float] = {}
@@ -2284,6 +2287,12 @@ class FrontierHybridVerifier:
             cand_conformal_summary = verifier.candidate_stance_classifier.calibrate_split_conformal(
                 np.vstack(cand_cal_probs), cand_cal_labels, alpha=alpha
             )
+            # Kept so shift-aware calibrators can reweight the same calibration records.
+            verifier.candidate_calibration_records = {
+                "probs": np.vstack(cand_cal_probs),
+                "labels": list(cand_cal_labels),
+                "claims": list(cand_cal_claims),
+            }
 
         if len(neg_conflict_scores) >= 25:
             q95 = SplitConformalStanceClassifier.conformal_quantile(neg_conflict_scores, alpha=0.05)

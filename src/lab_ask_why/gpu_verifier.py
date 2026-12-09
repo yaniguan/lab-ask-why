@@ -3413,8 +3413,18 @@ class TrainedNeuralEpistemicVerifier:
         max_steps: int | None = None,
         embedding_cache_dir: Path | None = None,
         local_files_only: bool = False,
+        synthetic_negative_ratio: float = 0.0,
+        synthetic_forbidden_texts: Sequence[str] = (),
     ) -> "TrainedNeuralEpistemicVerifier":
-        """Train `SciFactJointCrossEncoder` strictly on `SciFact train_fit` and calibrate on `train_calib`."""
+        """Train `SciFactJointCrossEncoder` strictly on `SciFact train_fit` and calibrate on `train_calib`.
+
+        ``synthetic_negative_ratio > 0`` adds deterministic minimal-edit hard
+        negatives (and equal-count label-preserving controls) built from the
+        backbone training claims only, at that ratio to the natural
+        CONTRADICT/NEI stance examples (issue #41). Pairs whose edited text
+        carries an entity from ``synthetic_forbidden_texts`` (pass SciFact dev
+        claims) are dropped.
+        """
         t0 = time.perf_counter()
         assert_dataset_trainable(
             dataset_id,
@@ -3501,6 +3511,33 @@ class TrainedNeuralEpistemicVerifier:
             seed=train_seed,
             polar_question_fraction=0.35,
         )
+        synthetic_summary: dict[str, Any] = {"ratio": float(synthetic_negative_ratio), "n_added": 0}
+        if synthetic_negative_ratio > 0.0:
+            from .hard_negatives import generate_hard_negatives
+
+            n_natural_neg = sum(
+                1 for ex in mining.stance_examples if ex.stance_idx != _STANCE_TO_IDX["SUPPORT"]
+            )
+            hn = generate_hard_negatives(
+                backbone_fit_claims,
+                corpus,
+                forbidden_texts=synthetic_forbidden_texts,
+                max_edits=int(round(synthetic_negative_ratio * n_natural_neg)),
+                seed=train_seed,
+            )
+            for pr in hn.pairs:
+                mining.stance_examples.append(
+                    StanceContextExample(
+                        claim_id=pr.claim_id,
+                        claim=pr.claim,
+                        rationale_context=_clean_contextual_sentence(pr.title, pr.context),
+                        stance_idx=_STANCE_TO_IDX[pr.label],
+                        source_kind=f"synthetic_{pr.kind}",
+                    )
+                )
+            synthetic_summary.update(
+                {"n_natural_negatives": n_natural_neg, "n_added": len(hn.pairs), **hn.stats}
+            )
 
         if backbone_mode == "tiny_numpy":
             hist = verifier.cross_encoder.fit_multitask(
@@ -3768,6 +3805,7 @@ class TrainedNeuralEpistemicVerifier:
                 "NEI": mining.n_nei_contexts,
             },
             "optimization": optim_stats,
+            "synthetic_hard_negatives": synthetic_summary,
             "calibration_pair_telemetry": verifier.get_pair_scoring_telemetry(),
             "alpha": verifier.alpha,
             "open_conformal_calibration": open_cal_summary,

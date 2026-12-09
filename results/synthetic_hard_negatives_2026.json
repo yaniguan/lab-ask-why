@@ -1,0 +1,221 @@
+{
+  "issue": 41,
+  "source": "SciFact claims_train (train_fit 75% / train_calib 25%, seed 2026)",
+  "forbidden_texts": "SciFact claims_dev",
+  "train_fit": {
+    "n_source_support_rationales": 277,
+    "available_by_kind": {
+      "numeric": 57,
+      "direction": 112,
+      "negation": 158,
+      "entity_swap": 63,
+      "paraphrase": 87,
+      "noinfo_adjacent": 220
+    },
+    "selected_by_kind": {
+      "numeric": 57,
+      "direction": 112,
+      "negation": 158,
+      "entity_swap": 63,
+      "paraphrase": 87,
+      "noinfo_adjacent": 220
+    },
+    "selected_by_label": {
+      "CONTRADICT": 327,
+      "NEI": 283,
+      "SUPPORT": 87
+    },
+    "dropped_for_forbidden_entities": {
+      "noinfo_adjacent": 57,
+      "entity_swap": 24,
+      "paraphrase": 25,
+      "direction": 46,
+      "numeric": 9,
+      "negation": 43
+    },
+    "n_forbidden_entities": 178,
+    "n_edits": 390,
+    "n_controls": 307
+  },
+  "train_calib": {
+    "n_source_support_rationales": 93,
+    "available_by_kind": {
+      "numeric": 15,
+      "direction": 32,
+      "negation": 50,
+      "entity_swap": 21,
+      "paraphrase": 27,
+      "noinfo_adjacent": 67
+    },
+    "selected_by_kind": {
+      "numeric": 15,
+      "direction": 32,
+      "negation": 50,
+      "entity_swap": 21,
+      "paraphrase": 27,
+      "noinfo_adjacent": 67
+    },
+    "selected_by_label": {
+      "CONTRADICT": 97,
+      "NEI": 88,
+      "SUPPORT": 27
+    },
+    "dropped_for_forbidden_entities": {
+      "noinfo_adjacent": 26,
+      "numeric": 6,
+      "entity_swap": 6,
+      "paraphrase": 9,
+      "direction": 10,
+      "negation": 13
+    },
+    "n_forbidden_entities": 178,
+    "n_edits": 118,
+    "n_controls": 94
+  },
+  "leakage_audit_train_fit": {
+    "edited_text_entities_in_dev_claims": 0,
+    "context_entities_in_dev_claims_any_pair": 0,
+    "claim_ids_in_dev": 0,
+    "claim_ids_outside_train_fit": 0
+  },
+  "examples_train_fit": {
+    "numeric": [
+      {
+        "claim": "One in five surgical randomized controlled trials are discontinued early.",
+        "original": "Of these, 21% (81/395) were discontinued early, most commonly owing to poor recruitment (44%, 36/81).",
+        "edited": "Of these, 7% (81/395) were discontinued early, most commonly owing to poor recruitment (44%, 36/81).",
+        "label": "CONTRADICT"
+      },
+      {
+        "claim": "Type 1 Diabetes is associated with subtle perturbations in T reg development.",
+        "original": "Here, we have localized the type 1 diabetes (T1D) association in the interleukin 2 receptor alpha (IL2RA) gene region to two independent groups of SNPs, spanning overlapping regions of 14 and 40 kb, encompassing IL2RA intron 1 and the 5\u2032 regions of IL2RA and RBM17 (odds ratio = 2.04, 95% confidence interval = 1.70\u20132.45; P = 1.92 \u00d7 10\u221228; control frequency = 0.635).",
+        "edited": "Here, we have localized the type 1 diabetes (T1D) association in the interleukin 2 receptor alpha (IL2RA) gene region to two independent groups of SNPs, spanning overlapping regions of 14 and 13 kb, encompassing IL2RA intron 1 and the 5\u2032 regions of IL2RA and RBM17 (odds ratio = 2.04, 95% confidence interval = 1.70\u20132.45; P = 1.92 \u00d7 10\u221228; control frequency = 0.635).",
+        "label": "CONTRADICT"
+      }
+    ],
+    "direction": [
+      {
+        "claim": "Cyclin A2 destruction is necessary to switch from unstable to stable kt-mt attachments in mitosis.",
+        "original": "The switch to more stable k-MT attachments in metaphase requires the proteasome-dependent destruction of cyclin A in prometaphase.",
+        "edited": "The switch to less stable k-MT attachments in metaphase requires the proteasome-dependent destruction of cyclin A in prometaphase.",
+        "label": "CONTRADICT"
+      },
+      {
+        "claim": "Inhibiting HDAC6 increases survival of mice with ARID1A mutated tumors.",
+        "original": "Inhibition of HDAC6 activity using a clinically applicable small-molecule inhibitor significantly improved the survival of mice bearing ARID1A-mutated tumours.",
+        "edited": "Inhibition of HDAC6 activity using a clinically applicable small-molecule inhibitor significantly worsened the survival of mice bearing ARID1A-mutated tumours.",
+        "label": "CONTRADICT"
+      }
+    ],
+    "negation": [
+      {
+        "claim": "Nonhypertensive people who are 55 years old have a 90% chance of developing hypertension during their lifetime.",
+        "original": "RESULTS The residual lifetime risks for developing hypertension and stage 1 high blood pressure or higher (greater-than-or-equal to 140/90 mm Hg regardless of treatment) were 90% in both 55- and 65-year-old participants.",
+        "edited": "RESULTS The residual lifetime risks for developing hypertension and stage 1 high blood pressure or higher (greater-than-or-equal to 140/90 mm Hg regardless of treatment) were not 90% in both 55- and 65-year-old participants.",
+        "label": "CONTRADICT"
+      },
+      {
+        "claim": "Commelina yellow mottle virus (ComYMV) has three typical badnavirus ORFs, capable of encoding proteins 23, 15, and 216 kD.",
+        "original": "Analysis of the genome sequence indicates that the genome is 7489 bp in size and that the transcribed strand contains three open reading frames capable of encoding proteins of 23, 15 and 216 kd.",
+        "edited": "Analysis of the genome sequence indicates that the genome is not 7489 bp in size and that the transcribed strand contains three open reading frames capable of encoding proteins of 23, 15 and 216 kd.",
+        "label": "CONTRADICT"
+      }
+    ],
+    "entity_swap": [
+      {
+        "claim": "BCL-2 activation antagonizes the apoptotic effects of c-Myc.",
+        "original": "Eliminating BCL-2 yielded rapid loss of leukemic cells and significantly prolonged survival, formally validating BCL-2 as a rational target for cancer therapy.",
+        "edited": "Eliminating Cdk5 yielded rapid loss of leukemic cells and significantly prolonged survival, formally validating Cdk5 as a rational target for cancer therapy.",
+        "label": "NEI"
+      },
+      {
+        "claim": "Incidence of 10/66 dementia is higher than the incidence of DSM-IV dementia.",
+        "original": "Incidence for 10/66 dementia varied between 18\u00b72 and 30\u00b74 per 1000 person-years, and were 1\u00b74-2\u00b77 times higher than were those for DSM-IV dementia (9\u00b79-15\u00b77 per 1000 person-years).",
+        "edited": "Incidence for 10/66 dementia varied between 18\u00b72 and 30\u00b74 per 1000 person-years, and were 1\u00b74-2\u00b77 times higher than were those for ACT dementia (9\u00b79-15\u00b77 per 1000 person-years).",
+        "label": "NEI"
+      }
+    ],
+    "paraphrase": [
+      {
+        "claim": "siRNA knockdown of A20 slows tumor progression in an in vivo murine xenograft model.",
+        "original": "In a mouse tumor model, local administration of siRNA significantly suppressed solid tumor growth.   \n",
+        "edited": "In a mouse tumor model, local administration of siRNA markedly suppressed solid tumor growth.   \n",
+        "label": "SUPPORT"
+      },
+      {
+        "claim": "Comparative transcriptome analysis identified new platelet proteins with structural features suggesting a role in platelet function.",
+        "original": "Through comparative analysis of expression in platelets and other blood cells we demonstrated that G6b, G6f, and LRRC32 are restricted to the platelet lineage, whereas LAT2 and SUCNR1 were also detected in other blood cells.",
+        "edited": "Through comparative analysis of expression in platelets and other blood cells we showed that G6b, G6f, and LRRC32 are restricted to the platelet lineage, whereas LAT2 and SUCNR1 were also detected in other blood cells.",
+        "label": "SUPPORT"
+      }
+    ]
+  },
+  "sparse_hybrid_on_train_calib_pairs": {
+    "direction": {
+      "n": 32,
+      "accuracy": 0.2188,
+      "gold_in_conformal_set": 0.7812,
+      "predicted": {
+        "SUPPORT": 11,
+        "CONTRADICT": 7,
+        "NEI": 14
+      }
+    },
+    "entity_swap": {
+      "n": 21,
+      "accuracy": 0.5714,
+      "gold_in_conformal_set": 0.7619,
+      "predicted": {
+        "SUPPORT": 7,
+        "CONTRADICT": 2,
+        "NEI": 12
+      }
+    },
+    "negation": {
+      "n": 50,
+      "accuracy": 0.4,
+      "gold_in_conformal_set": 0.84,
+      "predicted": {
+        "SUPPORT": 11,
+        "CONTRADICT": 20,
+        "NEI": 19
+      }
+    },
+    "noinfo_adjacent": {
+      "n": 67,
+      "accuracy": 0.9403,
+      "gold_in_conformal_set": 0.9701,
+      "predicted": {
+        "SUPPORT": 4,
+        "CONTRADICT": 0,
+        "NEI": 63
+      }
+    },
+    "numeric": {
+      "n": 15,
+      "accuracy": 0.4,
+      "gold_in_conformal_set": 0.8667,
+      "predicted": {
+        "SUPPORT": 6,
+        "CONTRADICT": 6,
+        "NEI": 3
+      }
+    },
+    "paraphrase": {
+      "n": 27,
+      "accuracy": 0.4074,
+      "gold_in_conformal_set": 0.8889,
+      "predicted": {
+        "SUPPORT": 11,
+        "CONTRADICT": 6,
+        "NEI": 10
+      }
+    }
+  },
+  "sparse_hybrid_on_unedited_rationales": {
+    "SUPPORT": 27,
+    "NEI": 29,
+    "CONTRADICT": 10
+  },
+  "elapsed_seconds": 357.4
+}

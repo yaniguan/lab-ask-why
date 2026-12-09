@@ -606,3 +606,24 @@ def test_single_pass_pair_deduplication_cache_and_squeeze_receipt() -> None:
     receipt = verifier.benchmark_scifact_squeeze(dev_claims, top_k=3, doc_top_m=5)
     assert receipt["speedup_summary"]["duplicate_pair_forwards_eliminated"] > 0
     assert receipt["parity_audit"]["exact_metric_parity"] is True
+
+
+def test_synthetic_hard_negatives_are_added_to_training() -> None:
+    corpus, train_claims, dev_claims = _build_synthetic_scifact_dataset()
+    verifier = TrainedNeuralEpistemicVerifier.fit_on_scifact_train(
+        corpus,
+        train_claims,
+        dataset_id="scifact",
+        exclude_doc_ids={str(d) for d in range(25, 31)},
+        forbidden_claim_ids={c["id"] for c in dev_claims},
+        backbone_mode="tiny_numpy",
+        epochs=1,
+        max_steps=2,
+        train_seed=0,
+        synthetic_negative_ratio=1.0,
+        synthetic_forbidden_texts=[str(c["claim"]) for c in dev_claims],
+    )
+    summary = verifier.training_provenance["synthetic_hard_negatives"]
+    assert summary["ratio"] == 1.0
+    assert summary["n_added"] == summary["n_edits"] + summary["n_controls"]
+    assert summary["n_edits"] <= summary["n_natural_negatives"]
