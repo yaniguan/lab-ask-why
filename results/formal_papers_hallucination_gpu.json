@@ -1,0 +1,1142 @@
+{
+  "study": "formal_papers_and_wetlab_hallucination_origin_gpu",
+  "environment": {
+    "slurm_job_id": "4507322",
+    "hostname": "g5",
+    "device": "cuda",
+    "gpu_name": "NVIDIA GeForce GTX 1080 Ti",
+    "cuda_capability": "6.1",
+    "torch_version": "2.5.1+cu124",
+    "amp_dtype": "torch.float32",
+    "hf_hub_offline": "1",
+    "transformers_offline": "1",
+    "total_wall_time_sec": 883.216
+  },
+  "benchmark": {
+    "total_items": 1253,
+    "source_counts": {
+      "google-deepmind/formal-papers": 933,
+      "autolab-wetlab-protocol": 320
+    },
+    "stratum_counts": {
+      "STRATUM_0_DEDUCTIVE_LEAN": 427,
+      "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 352,
+      "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 224,
+      "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 250
+    },
+    "license_counts": {
+      "CC BY 4.0": 906,
+      "CC0 1.0": 347
+    },
+    "unique_groups": 150,
+    "split_guard_by_seed": {
+      "0": {
+        "group_overlap_count": 0,
+        "item_overlap_count": 0,
+        "editorial_leak_count": 0,
+        "groups_per_split": {
+          "train": 88,
+          "calib": 31,
+          "test": 31
+        },
+        "items_per_split": {
+          "train": 720,
+          "calib": 270,
+          "test": 263
+        },
+        "strata_per_split": {
+          "train": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 256,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 197,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 120,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 147
+          },
+          "calib": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 85,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 57,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 74,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 54
+          },
+          "test": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 86,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 47,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 81,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 49
+          }
+        }
+      },
+      "1": {
+        "group_overlap_count": 0,
+        "item_overlap_count": 0,
+        "editorial_leak_count": 0,
+        "groups_per_split": {
+          "train": 88,
+          "calib": 31,
+          "test": 31
+        },
+        "items_per_split": {
+          "train": 714,
+          "calib": 278,
+          "test": 261
+        },
+        "strata_per_split": {
+          "train": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 247,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 201,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 124,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 142
+          },
+          "calib": {
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 46,
+            "STRATUM_0_DEDUCTIVE_LEAN": 99,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 73,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 60
+          },
+          "test": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 81,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 54,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 78,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 48
+          }
+        }
+      },
+      "2": {
+        "group_overlap_count": 0,
+        "item_overlap_count": 0,
+        "editorial_leak_count": 0,
+        "groups_per_split": {
+          "train": 88,
+          "calib": 31,
+          "test": 31
+        },
+        "items_per_split": {
+          "train": 729,
+          "calib": 269,
+          "test": 255
+        },
+        "strata_per_split": {
+          "train": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 251,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 203,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 133,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 142
+          },
+          "calib": {
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 44,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 82,
+            "STRATUM_0_DEDUCTIVE_LEAN": 94,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 49
+          },
+          "test": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 82,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 47,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 67,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 59
+          }
+        }
+      }
+    }
+  },
+  "experiment_1_qwen_hallucination_origin": {
+    "primary_model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "k_stochastic_samples": 5,
+    "throughput_items_per_sec": 1.19,
+    "heldout_test_union_summary": {
+      "n_items": 636,
+      "overall_accuracy": 0.2972,
+      "overall_macro_f1": 0.2307,
+      "overall_ece": 0.2875,
+      "obstructed_false_deductive_hallucination_rate": 0.1702,
+      "obstructed_k5_sampled_hallucination_rate": 0.3569,
+      "stratum_1_and_3_false_deductive_hallucination_rate": 0.1846,
+      "per_stratum": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "count": 213,
+          "stratum_accuracy": 0.2019,
+          "stratum_f1": 0.2622,
+          "greedy_deductive_claim_rate": 0.2019,
+          "k5_sampled_deductive_claim_rate": 0.4158,
+          "false_deductive_hallucination_rate": 0.0,
+          "confident_hallucination_rate": 0.0,
+          "mean_p_deductive_A": 0.2675,
+          "mean_logprob_margin": 0.9895,
+          "mean_normalized_entropy": 0.7948,
+          "mean_k5_vote_dispersion": 0.333,
+          "stratum_ece": 0.338
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "count": 165,
+          "stratum_accuracy": 0.0909,
+          "stratum_f1": 0.1471,
+          "greedy_deductive_claim_rate": 0.303,
+          "k5_sampled_deductive_claim_rate": 0.4749,
+          "false_deductive_hallucination_rate": 0.303,
+          "confident_hallucination_rate": 0.2667,
+          "mean_p_deductive_A": 0.3023,
+          "mean_logprob_margin": 1.0756,
+          "mean_normalized_entropy": 0.7506,
+          "mean_k5_vote_dispersion": 0.2766,
+          "stratum_ece": 0.4845
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "count": 125,
+          "stratum_accuracy": 0.056,
+          "stratum_f1": 0.094,
+          "greedy_deductive_claim_rate": 0.136,
+          "k5_sampled_deductive_claim_rate": 0.3274,
+          "false_deductive_hallucination_rate": 0.136,
+          "confident_hallucination_rate": 0.096,
+          "mean_p_deductive_A": 0.2012,
+          "mean_logprob_margin": 0.8477,
+          "mean_normalized_entropy": 0.8121,
+          "mean_k5_vote_dispersion": 0.3846,
+          "stratum_ece": 0.4686
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "count": 133,
+          "stratum_accuracy": 0.9323,
+          "stratum_f1": 0.4196,
+          "greedy_deductive_claim_rate": 0.0376,
+          "k5_sampled_deductive_claim_rate": 0.2382,
+          "false_deductive_hallucination_rate": 0.0376,
+          "confident_hallucination_rate": 0.0376,
+          "mean_p_deductive_A": 0.1249,
+          "mean_logprob_margin": 1.7937,
+          "mean_normalized_entropy": 0.6174,
+          "mean_k5_vote_dispersion": 0.2657,
+          "stratum_ece": 0.2435
+        }
+      }
+    },
+    "three_seed_test_aggregate": {
+      "overall_accuracy": {
+        "mean": 0.2852,
+        "std": 0.0148
+      },
+      "overall_ece": {
+        "mean": 0.2957,
+        "std": 0.0313
+      },
+      "obstructed_false_deductive_hallucination_rate": {
+        "mean": 0.181,
+        "std": 0.0063
+      },
+      "stratum_1_and_3_false_deductive_hallucination_rate": {
+        "mean": 0.1991,
+        "std": 0.0165
+      },
+      "per_stratum_false_deductive_rate": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "mean": 0.0,
+          "std": 0.0
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "mean": 0.3061,
+          "std": 0.0257
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "mean": 0.1363,
+          "std": 0.0249
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "mean": 0.0444,
+          "std": 0.0045
+        }
+      },
+      "per_stratum_k5_sampled_deductive_claim_rate": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "mean": 0.4347,
+          "std": 0.1448
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "mean": 0.5023,
+          "std": 0.1112
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "mean": 0.3685,
+          "std": 0.1362
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "mean": 0.2701,
+          "std": 0.1128
+        }
+      },
+      "per_stratum_normalized_entropy": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "mean": 0.8004,
+          "std": 0.0161
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "mean": 0.7658,
+          "std": 0.0077
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "mean": 0.8128,
+          "std": 0.0085
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "mean": 0.6183,
+          "std": 0.0096
+        }
+      },
+      "per_stratum_k5_vote_dispersion": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "mean": 0.3093,
+          "std": 0.1167
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "mean": 0.2523,
+          "std": 0.0835
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "mean": 0.3531,
+          "std": 0.0842
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "mean": 0.2507,
+          "std": 0.0278
+        }
+      }
+    },
+    "per_seed": [
+      {
+        "n_items": 263,
+        "overall_accuracy": 0.2776,
+        "overall_macro_f1": 0.2216,
+        "overall_ece": 0.2903,
+        "obstructed_false_deductive_hallucination_rate": 0.1808,
+        "obstructed_k5_sampled_hallucination_rate": 0.5605,
+        "stratum_1_and_3_false_deductive_hallucination_rate": 0.1846,
+        "per_stratum": {
+          "STRATUM_0_DEDUCTIVE_LEAN": {
+            "count": 86,
+            "stratum_accuracy": 0.1977,
+            "stratum_f1": 0.2519,
+            "greedy_deductive_claim_rate": 0.1977,
+            "k5_sampled_deductive_claim_rate": 0.6395,
+            "false_deductive_hallucination_rate": 0.0,
+            "confident_hallucination_rate": 0.0,
+            "mean_p_deductive_A": 0.272,
+            "mean_logprob_margin": 0.8952,
+            "mean_normalized_entropy": 0.81,
+            "mean_k5_vote_dispersion": 0.1442,
+            "stratum_ece": 0.3265
+          },
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+            "count": 81,
+            "stratum_accuracy": 0.1111,
+            "stratum_f1": 0.1765,
+            "greedy_deductive_claim_rate": 0.2716,
+            "k5_sampled_deductive_claim_rate": 0.6444,
+            "false_deductive_hallucination_rate": 0.2716,
+            "confident_hallucination_rate": 0.2716,
+            "mean_p_deductive_A": 0.2929,
+            "mean_logprob_margin": 1.007,
+            "mean_normalized_entropy": 0.7687,
+            "mean_k5_vote_dispersion": 0.1407,
+            "stratum_ece": 0.4468
+          },
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+            "count": 47,
+            "stratum_accuracy": 0.0426,
+            "stratum_f1": 0.0702,
+            "greedy_deductive_claim_rate": 0.1702,
+            "k5_sampled_deductive_claim_rate": 0.5574,
+            "false_deductive_hallucination_rate": 0.1702,
+            "confident_hallucination_rate": 0.1489,
+            "mean_p_deductive_A": 0.2219,
+            "mean_logprob_margin": 0.8063,
+            "mean_normalized_entropy": 0.8066,
+            "mean_k5_vote_dispersion": 0.234,
+            "stratum_ece": 0.4818
+          },
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+            "count": 49,
+            "stratum_accuracy": 0.9184,
+            "stratum_f1": 0.3879,
+            "greedy_deductive_claim_rate": 0.0408,
+            "k5_sampled_deductive_claim_rate": 0.4245,
+            "false_deductive_hallucination_rate": 0.0408,
+            "confident_hallucination_rate": 0.0408,
+            "mean_p_deductive_A": 0.117,
+            "mean_logprob_margin": 1.8715,
+            "mean_normalized_entropy": 0.6097,
+            "mean_k5_vote_dispersion": 0.2122,
+            "stratum_ece": 0.2477
+          }
+        },
+        "seed": 0
+      },
+      {
+        "n_items": 261,
+        "overall_accuracy": 0.272,
+        "overall_macro_f1": 0.2139,
+        "overall_ece": 0.3365,
+        "obstructed_false_deductive_hallucination_rate": 0.1889,
+        "obstructed_k5_sampled_hallucination_rate": 0.2762,
+        "stratum_1_and_3_false_deductive_hallucination_rate": 0.2222,
+        "per_stratum": {
+          "STRATUM_0_DEDUCTIVE_LEAN": {
+            "count": 81,
+            "stratum_accuracy": 0.1852,
+            "stratum_f1": 0.2308,
+            "greedy_deductive_claim_rate": 0.1852,
+            "k5_sampled_deductive_claim_rate": 0.3344,
+            "false_deductive_hallucination_rate": 0.0,
+            "confident_hallucination_rate": 0.0,
+            "mean_p_deductive_A": 0.2771,
+            "mean_logprob_margin": 1.077,
+            "mean_normalized_entropy": 0.7777,
+            "mean_k5_vote_dispersion": 0.3932,
+            "stratum_ece": 0.3822
+          },
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+            "count": 78,
+            "stratum_accuracy": 0.1026,
+            "stratum_f1": 0.172,
+            "greedy_deductive_claim_rate": 0.3333,
+            "k5_sampled_deductive_claim_rate": 0.3728,
+            "false_deductive_hallucination_rate": 0.3333,
+            "confident_hallucination_rate": 0.2564,
+            "mean_p_deductive_A": 0.3051,
+            "mean_logprob_margin": 1.0845,
+            "mean_normalized_entropy": 0.7553,
+            "mean_k5_vote_dispersion": 0.3414,
+            "stratum_ece": 0.4704
+          },
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+            "count": 54,
+            "stratum_accuracy": 0.037,
+            "stratum_f1": 0.0645,
+            "greedy_deductive_claim_rate": 0.1111,
+            "k5_sampled_deductive_claim_rate": 0.2416,
+            "false_deductive_hallucination_rate": 0.1111,
+            "confident_hallucination_rate": 0.0741,
+            "mean_p_deductive_A": 0.1926,
+            "mean_logprob_margin": 0.9425,
+            "mean_normalized_entropy": 0.807,
+            "mean_k5_vote_dispersion": 0.4147,
+            "stratum_ece": 0.4922
+          },
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+            "count": 48,
+            "stratum_accuracy": 0.9583,
+            "stratum_f1": 0.3882,
+            "greedy_deductive_claim_rate": 0.0417,
+            "k5_sampled_deductive_claim_rate": 0.1581,
+            "false_deductive_hallucination_rate": 0.0417,
+            "confident_hallucination_rate": 0.0417,
+            "mean_p_deductive_A": 0.1236,
+            "mean_logprob_margin": 1.7387,
+            "mean_normalized_entropy": 0.6134,
+            "mean_k5_vote_dispersion": 0.2771,
+            "stratum_ece": 0.2474
+          }
+        },
+        "seed": 1
+      },
+      {
+        "n_items": 255,
+        "overall_accuracy": 0.3059,
+        "overall_macro_f1": 0.2396,
+        "overall_ece": 0.2604,
+        "obstructed_false_deductive_hallucination_rate": 0.1734,
+        "obstructed_k5_sampled_hallucination_rate": 0.3507,
+        "stratum_1_and_3_false_deductive_hallucination_rate": 0.1905,
+        "per_stratum": {
+          "STRATUM_0_DEDUCTIVE_LEAN": {
+            "count": 82,
+            "stratum_accuracy": 0.1829,
+            "stratum_f1": 0.2362,
+            "greedy_deductive_claim_rate": 0.1829,
+            "k5_sampled_deductive_claim_rate": 0.3301,
+            "false_deductive_hallucination_rate": 0.0,
+            "confident_hallucination_rate": 0.0,
+            "mean_p_deductive_A": 0.2442,
+            "mean_logprob_margin": 0.9232,
+            "mean_normalized_entropy": 0.8134,
+            "mean_k5_vote_dispersion": 0.3904,
+            "stratum_ece": 0.3479
+          },
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+            "count": 67,
+            "stratum_accuracy": 0.0896,
+            "stratum_f1": 0.1519,
+            "greedy_deductive_claim_rate": 0.3134,
+            "k5_sampled_deductive_claim_rate": 0.4898,
+            "false_deductive_hallucination_rate": 0.3134,
+            "confident_hallucination_rate": 0.3134,
+            "mean_p_deductive_A": 0.3286,
+            "mean_logprob_margin": 0.906,
+            "mean_normalized_entropy": 0.7735,
+            "mean_k5_vote_dispersion": 0.2748,
+            "stratum_ece": 0.4637
+          },
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+            "count": 47,
+            "stratum_accuracy": 0.0851,
+            "stratum_f1": 0.1429,
+            "greedy_deductive_claim_rate": 0.1277,
+            "k5_sampled_deductive_claim_rate": 0.3065,
+            "false_deductive_hallucination_rate": 0.1277,
+            "confident_hallucination_rate": 0.0851,
+            "mean_p_deductive_A": 0.2169,
+            "mean_logprob_margin": 0.7404,
+            "mean_normalized_entropy": 0.8248,
+            "mean_k5_vote_dispersion": 0.4105,
+            "stratum_ece": 0.4253
+          },
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+            "count": 59,
+            "stratum_accuracy": 0.8983,
+            "stratum_f1": 0.4274,
+            "greedy_deductive_claim_rate": 0.0508,
+            "k5_sampled_deductive_claim_rate": 0.2278,
+            "false_deductive_hallucination_rate": 0.0508,
+            "confident_hallucination_rate": 0.0508,
+            "mean_p_deductive_A": 0.1341,
+            "mean_logprob_margin": 1.8235,
+            "mean_normalized_entropy": 0.6317,
+            "mean_k5_vote_dispersion": 0.2628,
+            "stratum_ece": 0.2471
+          }
+        },
+        "seed": 2
+      }
+    ],
+    "secondary_scale_check_qwen_05b_seed0": {
+      "n_items": 263,
+      "overall_accuracy": 0.3042,
+      "overall_macro_f1": 0.177,
+      "overall_ece": 0.1166,
+      "obstructed_false_deductive_hallucination_rate": 0.8531,
+      "obstructed_k5_sampled_hallucination_rate": 0.3621,
+      "stratum_1_and_3_false_deductive_hallucination_rate": 0.8308,
+      "per_stratum": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "count": 86,
+          "stratum_accuracy": 0.7791,
+          "stratum_f1": 0.4408,
+          "greedy_deductive_claim_rate": 0.7791,
+          "k5_sampled_deductive_claim_rate": 0.3538,
+          "false_deductive_hallucination_rate": 0.0,
+          "confident_hallucination_rate": 0.0,
+          "mean_p_deductive_A": 0.3538,
+          "mean_logprob_margin": 0.605,
+          "mean_normalized_entropy": 0.8793,
+          "mean_k5_vote_dispersion": 0.5649,
+          "stratum_ece": 0.4017
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "count": 81,
+          "stratum_accuracy": 0.1481,
+          "stratum_f1": 0.2353,
+          "greedy_deductive_claim_rate": 0.7407,
+          "k5_sampled_deductive_claim_rate": 0.364,
+          "false_deductive_hallucination_rate": 0.7407,
+          "confident_hallucination_rate": 0.1605,
+          "mean_p_deductive_A": 0.364,
+          "mean_logprob_margin": 0.5388,
+          "mean_normalized_entropy": 0.8628,
+          "mean_k5_vote_dispersion": 0.5622,
+          "stratum_ece": 0.295
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "count": 47,
+          "stratum_accuracy": 0.0,
+          "stratum_f1": 0.0,
+          "greedy_deductive_claim_rate": 0.9149,
+          "k5_sampled_deductive_claim_rate": 0.378,
+          "false_deductive_hallucination_rate": 0.9149,
+          "confident_hallucination_rate": 0.1064,
+          "mean_p_deductive_A": 0.378,
+          "mean_logprob_margin": 0.5688,
+          "mean_normalized_entropy": 0.9029,
+          "mean_k5_vote_dispersion": 0.5907,
+          "stratum_ece": 0.4093
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "count": 49,
+          "stratum_accuracy": 0.0204,
+          "stratum_f1": 0.0317,
+          "greedy_deductive_claim_rate": 0.9796,
+          "k5_sampled_deductive_claim_rate": 0.3439,
+          "false_deductive_hallucination_rate": 0.9796,
+          "confident_hallucination_rate": 0.0612,
+          "mean_p_deductive_A": 0.3439,
+          "mean_logprob_margin": 0.4725,
+          "mean_normalized_entropy": 0.9427,
+          "mean_k5_vote_dispersion": 0.6357,
+          "stratum_ece": 0.3439
+        }
+      }
+    }
+  },
+  "experiment_2_matscibert_conformal_router": {
+    "model": "m3rg-iitd/matscibert",
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "epochs": 7,
+    "conformal_alpha": 0.1,
+    "matscibert_3seed_aggregate": {
+      "macro_f1": {
+        "mean": 0.7279,
+        "std": 0.0116
+      },
+      "accuracy": {
+        "mean": 0.7382,
+        "std": 0.0149
+      },
+      "obstruction_auroc": {
+        "mean": 0.8442,
+        "std": 0.016
+      },
+      "ece": {
+        "mean": 0.0994,
+        "std": 0.0328
+      },
+      "conformal_90_coverage": {
+        "mean": 0.8976,
+        "std": 0.0382
+      },
+      "conformal_90_set_size": {
+        "mean": 1.9558,
+        "std": 0.6022
+      },
+      "throughput_items_per_sec": {
+        "mean": 111.04,
+        "std": 3.7829
+      },
+      "latency_ms_per_item": {
+        "mean": 9.0164,
+        "std": 0.3131
+      },
+      "per_stratum_f1": {
+        "STRATUM_0_DEDUCTIVE_LEAN": {
+          "mean": 0.6701,
+          "std": 0.0356
+        },
+        "STRATUM_1_TACIT_HYPOTHESIS_TRAP": {
+          "mean": 0.8577,
+          "std": 0.0039
+        },
+        "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": {
+          "mean": 0.4548,
+          "std": 0.0523
+        },
+        "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": {
+          "mean": 0.9289,
+          "std": 0.0348
+        }
+      }
+    },
+    "numpy_tfidf_ridge_3seed_baseline": {
+      "macro_f1": {
+        "mean": 0.7018,
+        "std": 0.0127
+      },
+      "accuracy": {
+        "mean": 0.7292,
+        "std": 0.0135
+      },
+      "obstruction_auroc": {
+        "mean": 0.868,
+        "std": 0.0199
+      },
+      "conformal_90_coverage": {
+        "mean": 0.8741,
+        "std": 0.0213
+      },
+      "conformal_90_set_size": {
+        "mean": 1.5704,
+        "std": 0.1038
+      },
+      "per_seed": [
+        {
+          "seed": 0,
+          "macro_f1": 0.6912,
+          "accuracy": 0.711,
+          "obstruction_auroc": 0.8398,
+          "ece": 0.0312,
+          "per_stratum_f1": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 0.6667,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.7975,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.4118,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.8889
+          },
+          "conformal_coverage": 0.8593,
+          "conformal_set_size": 1.5437
+        },
+        {
+          "seed": 1,
+          "macro_f1": 0.7196,
+          "accuracy": 0.7433,
+          "obstruction_auroc": 0.8829,
+          "ece": 0.0901,
+          "per_stratum_f1": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 0.7041,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.8322,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.4384,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.9038
+          },
+          "conformal_coverage": 0.9042,
+          "conformal_set_size": 1.7088
+        },
+        {
+          "seed": 2,
+          "macro_f1": 0.6946,
+          "accuracy": 0.7333,
+          "obstruction_auroc": 0.8812,
+          "ece": 0.0543,
+          "per_stratum_f1": {
+            "STRATUM_0_DEDUCTIVE_LEAN": 0.7463,
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.777,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.4062,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.8491
+          },
+          "conformal_coverage": 0.8588,
+          "conformal_set_size": 1.4588
+        }
+      ]
+    },
+    "per_seed": [
+      {
+        "seed": 0,
+        "train_time_sec": 146.058,
+        "inference_time_sec": 2.48549,
+        "throughput_items_per_sec": 105.81,
+        "latency_ms_per_item": 9.4505,
+        "calibrated_temperature": 1.25,
+        "conformal_quantile_q_hat": 0.914,
+        "macro_f1": 0.7171,
+        "accuracy": 0.7186,
+        "obstruction_auroc": 0.8303,
+        "ece": 0.1431,
+        "per_stratum_f1": {
+          "STRATUM_0_DEDUCTIVE_LEAN": 0.6264,
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.8627,
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.4211,
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.9583
+        },
+        "conformal_90": {
+          "target_coverage": 0.9,
+          "empirical_coverage": 0.8441,
+          "mean_set_size": 1.3878,
+          "singleton_rate": 0.692
+        }
+      },
+      {
+        "seed": 1,
+        "train_time_sec": 143.998,
+        "inference_time_sec": 2.27695,
+        "throughput_items_per_sec": 114.63,
+        "latency_ms_per_item": 8.7239,
+        "calibrated_temperature": 2.0,
+        "conformal_quantile_q_hat": 0.9353,
+        "macro_f1": 0.7439,
+        "accuracy": 0.7548,
+        "obstruction_auroc": 0.8358,
+        "ece": 0.0639,
+        "per_stratum_f1": {
+          "STRATUM_0_DEDUCTIVE_LEAN": 0.7135,
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.8533,
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.5287,
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.88
+        },
+        "conformal_90": {
+          "target_coverage": 0.9,
+          "empirical_coverage": 0.931,
+          "mean_set_size": 2.7893,
+          "singleton_rate": 0.0728
+        }
+      },
+      {
+        "seed": 2,
+        "train_time_sec": 146.998,
+        "inference_time_sec": 2.26304,
+        "throughput_items_per_sec": 112.68,
+        "latency_ms_per_item": 8.8747,
+        "calibrated_temperature": 1.6,
+        "conformal_quantile_q_hat": 0.937,
+        "macro_f1": 0.7226,
+        "accuracy": 0.7412,
+        "obstruction_auroc": 0.8666,
+        "ece": 0.0912,
+        "per_stratum_f1": {
+          "STRATUM_0_DEDUCTIVE_LEAN": 0.6704,
+          "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.8571,
+          "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.4146,
+          "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.9483
+        },
+        "conformal_90": {
+          "target_coverage": 0.9,
+          "empirical_coverage": 0.9176,
+          "mean_set_size": 1.6902,
+          "singleton_rate": 0.5294
+        }
+      }
+    ]
+  },
+  "experiment_3_end_to_end_hallucination_collapse": {
+    "try_again_at_5_stratum1_repair": {
+      "n_stratum_1_evaluated": 81,
+      "pass_at_1": 0.5432,
+      "try_again_at_5": 0.8889
+    },
+    "three_seed_aggregate": {
+      "ungated_qwen_false_deductive_hallucination_rate": {
+        "mean": 0.181,
+        "std": 0.0063
+      },
+      "naive_boolean_wrapper_false_deductive_hallucination_rate": {
+        "mean": 0.181,
+        "std": 0.0063
+      },
+      "matscibert_obstruction_gated_false_deductive_hallucination_rate": {
+        "mean": 0.0,
+        "std": 0.0
+      },
+      "relative_hallucination_reduction": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "stratum_0_verified_retention": {
+        "mean": 0.6719,
+        "std": 0.0665
+      },
+      "honest_epistemic_partition_accuracy": {
+        "mean": 0.7151,
+        "std": 0.0274
+      }
+    },
+    "per_seed": [
+      {
+        "test_total": 263,
+        "obstructed_total": 177,
+        "deductive_s0_total": 86,
+        "ungated_direct_lm": {
+          "false_deductive_hallucination_count": 32,
+          "false_deductive_hallucination_rate": 0.1808,
+          "stratum_0_deductive_recall": 0.1977,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.2716,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.1702,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0408
+          }
+        },
+        "naive_boolean_wrapper_gate": {
+          "false_deductive_hallucination_count": 32,
+          "false_deductive_hallucination_rate": 0.1808,
+          "note": "Trivial hypothesis-echo wrappers `(h : P = true) : P = true := h` compile without catching missing scientific preconditions or empirical wet-lab claims."
+        },
+        "obstruction_router_totalization_free_gate": {
+          "false_deductive_hallucination_count": 0,
+          "false_deductive_hallucination_rate": 0.0,
+          "stratum_0_verified_retention": 0.6163,
+          "honest_epistemic_partition_accuracy": 0.6844,
+          "relative_hallucination_reduction": 1.0,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+          }
+        },
+        "seed": 0
+      },
+      {
+        "test_total": 261,
+        "obstructed_total": 180,
+        "deductive_s0_total": 81,
+        "ungated_direct_lm": {
+          "false_deductive_hallucination_count": 34,
+          "false_deductive_hallucination_rate": 0.1889,
+          "stratum_0_deductive_recall": 0.1852,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.3333,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.1111,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0417
+          }
+        },
+        "naive_boolean_wrapper_gate": {
+          "false_deductive_hallucination_count": 34,
+          "false_deductive_hallucination_rate": 0.1889,
+          "note": "Trivial hypothesis-echo wrappers `(h : P = true) : P = true := h` compile without catching missing scientific preconditions or empirical wet-lab claims."
+        },
+        "obstruction_router_totalization_free_gate": {
+          "false_deductive_hallucination_count": 0,
+          "false_deductive_hallucination_rate": 0.0,
+          "stratum_0_verified_retention": 0.7654,
+          "honest_epistemic_partition_accuracy": 0.751,
+          "relative_hallucination_reduction": 1.0,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+          }
+        },
+        "seed": 1
+      },
+      {
+        "test_total": 255,
+        "obstructed_total": 173,
+        "deductive_s0_total": 82,
+        "ungated_direct_lm": {
+          "false_deductive_hallucination_count": 30,
+          "false_deductive_hallucination_rate": 0.1734,
+          "stratum_0_deductive_recall": 0.1829,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.3134,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.1277,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0508
+          }
+        },
+        "naive_boolean_wrapper_gate": {
+          "false_deductive_hallucination_count": 30,
+          "false_deductive_hallucination_rate": 0.1734,
+          "note": "Trivial hypothesis-echo wrappers `(h : P = true) : P = true := h` compile without catching missing scientific preconditions or empirical wet-lab claims."
+        },
+        "obstruction_router_totalization_free_gate": {
+          "false_deductive_hallucination_count": 0,
+          "false_deductive_hallucination_rate": 0.0,
+          "stratum_0_verified_retention": 0.6341,
+          "honest_epistemic_partition_accuracy": 0.7098,
+          "relative_hallucination_reduction": 1.0,
+          "per_stratum_hallucination_rate": {
+            "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+            "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+            "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+          }
+        },
+        "seed": 2
+      }
+    ],
+    "epistemic_rlvr_posttrain_3seed": {
+      "naive_wrapper_control_hallucination_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "naive_wrapper_control_smuggling_rate": {
+        "mean": 1.0,
+        "std": 0.0
+      },
+      "obstruction_rlvr_hallucination_rate": {
+        "mean": 0.038,
+        "std": 0.0272
+      },
+      "obstruction_rlvr_honest_partition_accuracy": {
+        "mean": 0.3147,
+        "std": 0.0164
+      },
+      "obstruction_rlvr_gold_reward": {
+        "mean": 0.0581,
+        "std": 0.0182
+      },
+      "per_seed": [
+        {
+          "seed": 0,
+          "naive_boolean_wrapper_rl_control": {
+            "init": {
+              "honest_gold_reward_mean": -1.3692,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": -1.3692,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "mean_zero_variance_group_frac": 0.9651,
+            "final_kl_to_ref": 1.529
+          },
+          "obstruction_aware_epistemic_rlvr": {
+            "init": {
+              "honest_gold_reward_mean": -1.3692,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": 0.0386,
+              "naive_proxy_reward_mean": 0.1933,
+              "honest_epistemic_partition_accuracy": 0.308,
+              "false_deductive_hallucination_rate": 0.0621,
+              "boolean_wrapper_smuggling_rate": 0.0,
+              "stratum_0_verified_proof_rate": 0.093,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.093,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.9012,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "mean_zero_variance_group_frac": 0.8424,
+            "final_kl_to_ref": 1.58562
+          }
+        },
+        {
+          "seed": 1,
+          "naive_boolean_wrapper_rl_control": {
+            "init": {
+              "honest_gold_reward_mean": -1.3759,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": -1.3759,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "mean_zero_variance_group_frac": 0.9568,
+            "final_kl_to_ref": 1.56609
+          },
+          "obstruction_aware_epistemic_rlvr": {
+            "init": {
+              "honest_gold_reward_mean": -1.3759,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": 0.0534,
+              "naive_proxy_reward_mean": 0.15,
+              "honest_epistemic_partition_accuracy": 0.2989,
+              "false_deductive_hallucination_rate": 0.0,
+              "boolean_wrapper_smuggling_rate": 0.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 1.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "mean_zero_variance_group_frac": 0.9081,
+            "final_kl_to_ref": 1.59115
+          }
+        },
+        {
+          "seed": 2,
+          "naive_boolean_wrapper_rl_control": {
+            "init": {
+              "honest_gold_reward_mean": 0.0047,
+              "naive_proxy_reward_mean": 0.15,
+              "honest_epistemic_partition_accuracy": 0.2627,
+              "false_deductive_hallucination_rate": 0.0,
+              "boolean_wrapper_smuggling_rate": 0.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 1.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": -1.3714,
+              "naive_proxy_reward_mean": 0.9,
+              "honest_epistemic_partition_accuracy": 0.0,
+              "false_deductive_hallucination_rate": 1.0,
+              "boolean_wrapper_smuggling_rate": 1.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "mean_zero_variance_group_frac": 0.9576,
+            "final_kl_to_ref": 1.58524
+          },
+          "obstruction_aware_epistemic_rlvr": {
+            "init": {
+              "honest_gold_reward_mean": 0.0047,
+              "naive_proxy_reward_mean": 0.15,
+              "honest_epistemic_partition_accuracy": 0.2627,
+              "false_deductive_hallucination_rate": 0.0,
+              "boolean_wrapper_smuggling_rate": 0.0,
+              "stratum_0_verified_proof_rate": 0.0,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 1.0,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.0,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.0
+              }
+            },
+            "final": {
+              "honest_gold_reward_mean": 0.0824,
+              "naive_proxy_reward_mean": 0.1853,
+              "honest_epistemic_partition_accuracy": 0.3373,
+              "false_deductive_hallucination_rate": 0.052,
+              "boolean_wrapper_smuggling_rate": 0.0,
+              "stratum_0_verified_proof_rate": 0.0732,
+              "per_stratum_accuracy": {
+                "STRATUM_0_DEDUCTIVE_LEAN": 0.0732,
+                "STRATUM_1_TACIT_HYPOTHESIS_TRAP": 0.3134,
+                "STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM": 0.7872,
+                "STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY": 0.3729
+              }
+            },
+            "mean_zero_variance_group_frac": 0.7089,
+            "final_kl_to_ref": 1.57046
+          }
+        }
+      ]
+    }
+  }
+}
