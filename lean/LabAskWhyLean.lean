@@ -628,4 +628,235 @@ def aspirinPrerequisiteProbe : EpistemicProbe :=
            signalAboveActivityThresh := true }
        == .certifiedPositive
 
+/-! ## 6. Exact 7-Base SI Dimensional Algebra (`Z^7`), Homogeneity & Monotonic Popperean Falsification -/
+
+/-- Exact 7-base SI dimensional exponent vector `[M, L, T, I, Theta, N, J]` over `Int`. -/
+structure Dim7 where
+  m     : Int
+  l     : Int
+  t     : Int
+  i     : Int
+  theta : Int
+  n     : Int
+  j     : Int
+  deriving DecidableEq, Repr
+
+/-- Dimensionless zero vector `[0, 0, 0, 0, 0, 0, 0]` in `Z^7`. -/
+def dimZero : Dim7 :=
+  { m := 0, l := 0, t := 0, i := 0, theta := 0, n := 0, j := 0 }
+
+/-- Product of physical quantities corresponds to vector addition in `Z^7`. -/
+def dimMul (a b : Dim7) : Dim7 :=
+  { m := a.m + b.m, l := a.l + b.l, t := a.t + b.t, i := a.i + b.i,
+    theta := a.theta + b.theta, n := a.n + b.n, j := a.j + b.j }
+
+/-- Quotient of physical quantities corresponds to vector subtraction in `Z^7`. -/
+def dimDiv (a b : Dim7) : Dim7 :=
+  { m := a.m - b.m, l := a.l - b.l, t := a.t - b.t, i := a.i - b.i,
+    theta := a.theta - b.theta, n := a.n - b.n, j := a.j - b.j }
+
+/-- Rational/integer power `Q^k` corresponds to scalar multiplication `k * d` in `Z^7`. -/
+def dimPow (d : Dim7) (k : Int) : Dim7 :=
+  { m := k * d.m, l := k * d.l, t := k * d.t, i := k * d.i,
+    theta := k * d.theta, n := k * d.n, j := k * d.j }
+
+/-- Decidable check whether a `Dim7` exponent vector is dimensionless (`d = dimZero`). -/
+def isDimensionless (d : Dim7) : Bool :=
+  decide (d = dimZero)
+
+/-- Commutativity of SI dimensional multiplication (`Z^7` abelian group addition). -/
+theorem dimMul_comm (a b : Dim7) : dimMul a b = dimMul b a := by
+  cases a; cases b; simp [dimMul, Int.add_comm]
+
+/-- Associativity of SI dimensional multiplication (`Z^7` abelian group addition). -/
+theorem dimMul_assoc (a b c : Dim7) : dimMul (dimMul a b) c = dimMul a (dimMul b c) := by
+  cases a; cases b; cases c; simp [dimMul, Int.add_assoc]
+
+/-- Self-quotient of any physical dimension is strictly dimensionless (`Pi`-ratio invariant). -/
+theorem dimDiv_self_dimensionless (d : Dim7) : isDimensionless (dimDiv d d) = true := by
+  cases d; simp [isDimensionless, dimDiv, dimZero]
+
+/-- Raising any physical quantity to power `0` yields a dimensionless invariant. -/
+theorem dimPow_zero_dimensionless (d : Dim7) : isDimensionless (dimPow d 0) = true := by
+  cases d; simp [isDimensionless, dimPow, dimZero]
+
+/-- Scalar exponentiation distributes across dimensional multiplication. -/
+theorem dimPow_mul_distrib (a b : Dim7) (k : Int) :
+    dimPow (dimMul a b) k = dimMul (dimPow a k) (dimPow b k) := by
+  cases a; cases b; simp [dimPow, dimMul, Int.mul_add]
+
+/-- Transcendental elementary operators requiring strictly dimensionless arguments. -/
+inductive TranscendentalFn where
+  | exp
+  | log
+  | sin
+  | cos
+  deriving DecidableEq, Repr
+
+/-- Typed symbolic law AST over physical variables with explicit `Dim7` annotations. -/
+inductive SymbolicDimExpr where
+  | constDimless : SymbolicDimExpr
+  | var          : Nat → Dim7 → SymbolicDimExpr
+  | add          : SymbolicDimExpr → SymbolicDimExpr → SymbolicDimExpr
+  | sub          : SymbolicDimExpr → SymbolicDimExpr → SymbolicDimExpr
+  | mul          : SymbolicDimExpr → SymbolicDimExpr → SymbolicDimExpr
+  | div          : SymbolicDimExpr → SymbolicDimExpr → SymbolicDimExpr
+  | pow          : SymbolicDimExpr → Int → SymbolicDimExpr
+  | trans        : TranscendentalFn → SymbolicDimExpr → SymbolicDimExpr
+  deriving DecidableEq, Repr
+
+/-- Exact recursive SI dimensional homogeneity checker: returns `some d` iff every sum/difference
+    is dimensionally homogeneous and every transcendental (`exp`, `log`, `sin`, `cos`) takes a
+    strictly dimensionless argument. -/
+def checkExprDim : SymbolicDimExpr → Option Dim7
+  | .constDimless => some dimZero
+  | .var _ d      => some d
+  | .add e1 e2    =>
+      match checkExprDim e1, checkExprDim e2 with
+      | some d1, some d2 => if d1 = d2 then some d1 else none
+      | _, _             => none
+  | .sub e1 e2    =>
+      match checkExprDim e1, checkExprDim e2 with
+      | some d1, some d2 => if d1 = d2 then some d1 else none
+      | _, _             => none
+  | .mul e1 e2    =>
+      match checkExprDim e1, checkExprDim e2 with
+      | some d1, some d2 => some (dimMul d1 d2)
+      | _, _             => none
+  | .div e1 e2    =>
+      match checkExprDim e1, checkExprDim e2 with
+      | some d1, some d2 => some (dimDiv d1 d2)
+      | _, _             => none
+  | .pow e k      =>
+      match checkExprDim e with
+      | some d => some (dimPow d k)
+      | none   => none
+  | .trans _ arg  =>
+      match checkExprDim arg with
+      | some d => if isDimensionless d then some dimZero else none
+      | none   => none
+
+/-- Transcendental homogeneity theorem: `checkExprDim` strictly rejects `exp(x)`, `log(x)`,
+    `sin(x)`, or `cos(x)` whenever `x` has non-zero SI dimension (`isDimensionless d = false`). -/
+theorem transcendental_arg_must_be_dimensionless
+    (fn : TranscendentalFn) (arg : SymbolicDimExpr) (d : Dim7)
+    (hArg : checkExprDim arg = some d)
+    (hNotDimless : isDimensionless d = false) :
+    checkExprDim (.trans fn arg) = none := by
+  simp [checkExprDim, hArg, hNotDimless]
+
+/-- Additive homogeneity theorem: `checkExprDim` strictly denies `A + B` and `A - B`
+    whenever `dim(A) != dim(B)`. -/
+theorem inhomogeneous_sum_denied
+    (e1 e2 : SymbolicDimExpr) (d1 d2 : Dim7)
+    (h1 : checkExprDim e1 = some d1)
+    (h2 : checkExprDim e2 = some d2)
+    (hNe : d1 ≠ d2) :
+    checkExprDim (.add e1 e2) = none ∧ checkExprDim (.sub e1 e2) = none := by
+  simp [checkExprDim, h1, h2, hNe]
+
+/-- Experimental observation `(x_e, y_e +- margin_e)` in fixed-point scaled integer units. -/
+structure ExperimentalDatum where
+  datumId     : Nat
+  yObsScaled  : Int
+  sigmaScaled : Nat
+  deriving DecidableEq, Repr
+
+/-- Formal interval prediction `[predLo, predHi]` emitted by a candidate symbolic law `h` at `x_e`. -/
+structure LawIntervalPred where
+  predLo : Int
+  predHi : Int
+  deriving DecidableEq, Repr
+
+/-- Popperean interval refutation check: datum `d` refutes law prediction `p` iff `[predLo, predHi]`
+    is disjoint from the experimental confidence interval `[y_e - sigma_e, y_e + sigma_e]`. -/
+def datumRefutesLaw (d : ExperimentalDatum) (p : LawIntervalPred) : Bool :=
+  decide (p.predHi < d.yObsScaled - (d.sigmaScaled : Int) ∨
+          d.yObsScaled + (d.sigmaScaled : Int) < p.predLo)
+
+/-- Single-datum Popperean falsification filter eliminating every refuted candidate law `h`. -/
+def eliminateRefutedLaws
+    (evalLaw : Nat → Nat → LawIntervalPred)
+    (d : ExperimentalDatum)
+    (pool : List Nat) : List Nat :=
+  pool.filter (fun h => !datumRefutesLaw d (evalLaw h d.datumId))
+
+/-- Multi-round `Try-Again` discovery loop sequentially filtering candidate laws across data rounds. -/
+def runTryAgainElimination
+    (evalLaw : Nat → Nat → LawIntervalPred) :
+    List Nat → List ExperimentalDatum → List Nat
+  | pool, [] => pool
+  | pool, d :: rest => runTryAgainElimination evalLaw (eliminateRefutedLaws evalLaw d pool) rest
+
+private theorem mem_runTryAgain_subset
+    (evalLaw : Nat → Nat → LawIntervalPred)
+    (pool : List Nat)
+    (rounds : List ExperimentalDatum)
+    (h : Nat)
+    (hMem : h ∈ runTryAgainElimination evalLaw pool rounds) :
+    h ∈ pool := by
+  induction rounds generalizing pool with
+  | nil => exact hMem
+  | cons d rest ih =>
+    have hInFiltered := ih (eliminateRefutedLaws evalLaw d pool) hMem
+    exact (List.mem_filter.mp hInFiltered).1
+
+/-- Monotonic Popperean falsification theorem: once an experimental datum `d` refutes candidate
+    law `h`, `h` is permanently eliminated across `d` and ALL subsequent `Try-Again` rounds. -/
+theorem falsified_law_eliminated_monotonically
+    (evalLaw : Nat → Nat → LawIntervalPred)
+    (pool : List Nat)
+    (d : ExperimentalDatum)
+    (subsequentRounds : List ExperimentalDatum)
+    (h : Nat)
+    (hRefuted : datumRefutesLaw d (evalLaw h d.datumId) = true) :
+    h ∉ runTryAgainElimination evalLaw (eliminateRefutedLaws evalLaw d pool) subsequentRounds := by
+  intro hSurvives
+  have hInFiltered :=
+    mem_runTryAgain_subset evalLaw (eliminateRefutedLaws evalLaw d pool) subsequentRounds h hSurvives
+  have hPass := (List.mem_filter.mp hInFiltered).2
+  simp [hRefuted] at hPass
+
+/-- Soundness of surviving laws: every law surviving `runTryAgainElimination` was in the initial
+    hypothesis pool and is unrefuted by every experimental datum across all rounds. -/
+theorem surviving_laws_consistent_with_all_data
+    (evalLaw : Nat → Nat → LawIntervalPred)
+    (pool : List Nat)
+    (rounds : List ExperimentalDatum)
+    (h : Nat)
+    (hSurvives : h ∈ runTryAgainElimination evalLaw pool rounds) :
+    h ∈ pool ∧ ∀ d ∈ rounds, datumRefutesLaw d (evalLaw h d.datumId) = false := by
+  induction rounds generalizing pool with
+  | nil =>
+    exact ⟨hSurvives, fun _ hInNil => False.elim (List.not_mem_nil hInNil)⟩
+  | cons d0 rest ih =>
+    rcases ih (eliminateRefutedLaws evalLaw d0 pool) hSurvives with ⟨hInF, hRestOk⟩
+    rcases List.mem_filter.mp hInF with ⟨hInPool, hNotRef0⟩
+    refine ⟨hInPool, ?_⟩
+    intro d hdMem
+    rcases List.mem_cons.mp hdMem with rfl | hdInRest
+    · simpa using hNotRef0
+    · exact hRestOk d hdInRest
+
+-- Compile-time `#guard` witnesses for SI Dimensional Algebra & Monotonic Falsification
+def dimEnergyJoule : Dim7 := { m := 1, l := 2, t := -2, i := 0, theta := 0, n := 0, j := 0 }
+def dimGasConstR   : Dim7 := { m := 1, l := 2, t := -2, i := 0, theta := -1, n := -1, j := 0 }
+def dimTempKelvin  : Dim7 := { m := 0, l := 0, t := 0, i := 0, theta := 1, n := 0, j := 0 }
+def dimMolarN      : Dim7 := { m := 0, l := 0, t := 0, i := 0, theta := 0, n := 1, j := 0 }
+
+-- Guard: Arrhenius exponent `-Ea / (R * T)` (with molar `Ea` `[M L^2 T^-2 N^-1]`) passes `exp(...)`, whereas raw `exp(T)` is rejected!
+#guard (checkExprDim (.trans .exp
+          (.div (.var 0 (dimDiv dimEnergyJoule dimMolarN))
+                (.mul (.var 1 dimGasConstR) (.var 2 dimTempKelvin)))) == some dimZero) &&
+       (checkExprDim (.trans .exp (.var 2 dimTempKelvin)) == none) &&
+       (checkExprDim (.add (.var 0 dimEnergyJoule) (.var 2 dimTempKelvin)) == none)
+
+-- Guard: Refuted law #2 stays permanently eliminated across subsequent Try-Again rounds
+#guard runTryAgainElimination
+         (fun h _ => if h == 2 then { predLo := 500, predHi := 550 } else { predLo := 95, predHi := 105 })
+         [1, 2, 3]
+         [{ datumId := 0, yObsScaled := 100, sigmaScaled := 10 },
+          { datumId := 1, yObsScaled := 102, sigmaScaled := 10 }]
+       == [1, 3]
+
 end LabAskWhyLean

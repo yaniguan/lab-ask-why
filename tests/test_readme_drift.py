@@ -646,8 +646,10 @@ def test_readme_and_architecture_docs_match_benchmark_json_and_bold_only_winners
     for candidate in (
         *REPO_ROOT.glob("src/**/*.py"),
         *REPO_ROOT.glob("scripts/**/*.py"),
+        *REPO_ROOT.glob("benchmarks/**/*.py"),
         *REPO_ROOT.glob("tests/**/*.py"),
         *REPO_ROOT.glob("community_extensions/**/*.py"),
+        *REPO_ROOT.glob("docs/**/*.md"),
         *REPO_ROOT.glob("lean/**/*"),
         README_PATH,
         ARCH_PATH,

@@ -16,6 +16,9 @@ Self-contained Lean 4 (`leanprover/lean4:v4.36.0`, zero external dependencies, `
 | Execution Isolation | `corrupted_run_never_poisons_memory` | Hardware, acoustic, schedule, or control faults map to `.executionArtifact` |
 | Precursor-Overlap Guard | `unidentifiable_spectrum_never_certified`, `ceil_permille_preserves_violation` | High spectral residual or precursor ghost-peak overlap blocks certification under upward ceiling quantization |
 | Proof-Carrying Outcomes | `certified_negative_sound`, `certified_positive_sound` | Certified outcomes satisfy all execution and spectral identifiability bounds |
+| 7-Base SI Dimensional Algebra (`Z^7`) | `dimMul_comm`, `dimMul_assoc`, `dimDiv_self_dimensionless`, `dimPow_zero_dimensionless`, `dimPow_mul_distrib` | Exact integer vector-space group algebra over `[M, L, T, I, Theta, N, J]` |
+| Symbolic Dimensional Homogeneity | `transcendental_arg_must_be_dimensionless`, `inhomogeneous_sum_denied` | Rejects `exp`/`log`/`sin`/`cos` on dimensional arguments and denies `A + B` or `A - B` when `dim(A) != dim(B)` |
+| Monotonic Popperean Falsification | `falsified_law_eliminated_monotonically`, `surviving_laws_consistent_with_all_data` | Any candidate law refuted by an experimental interval `[y_e - sigma_e, y_e + sigma_e]` stays permanently eliminated across all subsequent `Try-Again` discovery rounds |
 
 ## Quickstart & Differential Parity Verification
 
