@@ -520,8 +520,13 @@ def _evaluate_candidate_verification_records(
     *,
     eval_labels: Sequence[str] = STANCE_LABELS,
     neural_verifier: NeuralBiEncoderNliVerifier | None = None,
+    item_log: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Compare Majority, Okapi BM25, `FrontierHybridVerifier`, and optional `NeuralBiEncoderNliVerifier`."""
+    """Compare Majority, Okapi BM25, `FrontierHybridVerifier`, and optional `NeuralBiEncoderNliVerifier`.
+
+    When ``item_log`` is given, one record per item (claim, gold label, hybrid
+    probabilities, conformal set and conflict flag) is appended to it.
+    """
     y_true: list[str] = []
     y_bm25: list[str] = []
     y_hybrid: list[str] = []
@@ -579,6 +584,16 @@ def _evaluate_candidate_verification_records(
             by_cls[gold].append(is_c)
         set_sizes.append(len(pred.conformal_set))
         conflict_flags.append(pred.is_contested_conflict)
+        if item_log is not None:
+            item_log.append(
+                {
+                    "claim": claim,
+                    "label": gold,
+                    "probs": [float(pred.probabilities[lab]) for lab in STANCE_LABELS],
+                    "conformal_set": list(pred.conformal_set),
+                    "is_contested_conflict": bool(pred.is_contested_conflict),
+                }
+            )
 
         if neural_verifier is not None:
             n_pred = neural_verifier.verify_candidate_sentences(
@@ -835,8 +850,16 @@ def run_benchmark_suite(
     pure_numpy: bool = False,
     enable_neural: bool | None = None,
     save_wire_calibrator_path: Path | None = None,
+    stance_item_sink: dict[str, Any] | None = None,
+    allow_missing_litqa2: bool = False,
 ) -> dict[str, Any]:
-    """Execute the leak-free benchmark evaluation and return structured results dict."""
+    """Execute the leak-free benchmark evaluation and return structured results dict.
+
+    ``stance_item_sink``, when given, receives the fitted hybrid verifier under
+    ``"verifier"`` and per-item stance records for PubMedQA (3-way), CLAIMCHECK
+    and SciVer, for offline recalibration studies. ``allow_missing_litqa2``
+    lets the run continue with an empty LitQA2 set when its download fails.
+    """
     t_start = time.time()
     bench_cache_dir = data_root / "open_benchmarks"
 
@@ -939,19 +962,25 @@ def run_benchmark_suite(
             )
 
             lq_path = bench_cache_dir / "litqa2.jsonl"
-            file_digests["litqa2"] = _ensure_cached_file(
-                lq_path,
-                expected_sha256=PINNED_BENCHMARK_SHA256["litqa2.jsonl"] if verify_pinned_sha256 else None,
-                offline=offline,
-                downloader_fn=lambda: _download_hf_rows_canonical_jsonl(
-                    "futurehouse/lab-bench",
-                    "LitQA2",
-                    "train",
-                    200,
+            try:
+                file_digests["litqa2"] = _ensure_cached_file(
                     lq_path,
                     expected_sha256=PINNED_BENCHMARK_SHA256["litqa2.jsonl"] if verify_pinned_sha256 else None,
-                ),
-            )
+                    offline=offline,
+                    downloader_fn=lambda: _download_hf_rows_canonical_jsonl(
+                        "futurehouse/lab-bench",
+                        "LitQA2",
+                        "train",
+                        200,
+                        lq_path,
+                        expected_sha256=PINNED_BENCHMARK_SHA256["litqa2.jsonl"] if verify_pinned_sha256 else None,
+                    ),
+                )
+            except urllib.error.HTTPError:
+                # The datasets-server rows endpoint currently answers 501 for LitQA2.
+                if not allow_missing_litqa2:
+                    raise
+                file_digests["litqa2"] = "unavailable"
 
             ch_gen_path = bench_cache_dir / "chembench_general.jsonl"
             file_digests["chembench_general"] = _ensure_cached_file(
@@ -1094,7 +1123,7 @@ def run_benchmark_suite(
                     }
                 )
 
-            litqa2_rows = read_jsonl(str(lq_path))
+            litqa2_rows = read_jsonl(str(lq_path)) if lq_path.exists() else []
             chem_rows = [*read_jsonl(str(ch_gen_path)), *read_jsonl(str(ch_ana_path))]
 
     dataset_ids = (
@@ -1221,8 +1250,15 @@ def run_benchmark_suite(
         }
         for rec in pqa_norm
     ]
+    if stance_item_sink is not None:
+        stance_item_sink["verifier"] = verifier
+        stance_item_sink["scifact_dev_claims"] = scifact_dev
     pqa_3way = _evaluate_candidate_verification_records(
-        verifier, pqa_eval_items, eval_labels=STANCE_LABELS, neural_verifier=neural_verifier
+        verifier,
+        pqa_eval_items,
+        eval_labels=STANCE_LABELS,
+        neural_verifier=neural_verifier,
+        item_log=(stance_item_sink.setdefault("pubmedqa", []) if stance_item_sink is not None else None),
     )
     pqa_yes_no_items = [it for it in pqa_eval_items if it["label"] in {"SUPPORT", "CONTRADICT"}]
     pqa_binary = _evaluate_candidate_verification_records(
@@ -1442,7 +1478,11 @@ def run_benchmark_suite(
         cc_rand_mrr.append(mean_reciprocal_rank(r_perm, cc_pairs_for_ir))
 
     cc_stance = _evaluate_candidate_verification_records(
-        verifier, cc_verif_items, eval_labels=STANCE_LABELS, neural_verifier=neural_verifier
+        verifier,
+        cc_verif_items,
+        eval_labels=STANCE_LABELS,
+        neural_verifier=neural_verifier,
+        item_log=(stance_item_sink.setdefault("claimcheck", []) if stance_item_sink is not None else None),
     )
     cc_ir_dict: dict[str, Any] = {
         "n_pairs": len(cc_pairs_for_ir),
@@ -1482,6 +1522,7 @@ def run_benchmark_suite(
         sv_items,
         eval_labels=("SUPPORT", "CONTRADICT"),
         neural_verifier=neural_verifier,
+        item_log=(stance_item_sink.setdefault("sciver", []) if stance_item_sink is not None else None),
     )
     benchmarks["sciver"] = {
         "dataset_id": "sciver",

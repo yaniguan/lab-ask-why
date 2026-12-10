@@ -1010,6 +1010,7 @@ def run_gpu_training_and_benchmarks(
     pubmedqa_domain_calib: bool = False,
     biencoder_model: str = DEFAULT_BIENCODER_MODEL,
     nli_model: str = DEFAULT_NLI_MODEL,
+    synthetic_negative_ratio: float = 0.0,
 ) -> dict[str, Any]:
     t_wall_start = time.perf_counter()
     bench_mod = _load_benchmark_helpers()
@@ -1187,6 +1188,8 @@ def run_gpu_training_and_benchmarks(
             max_steps=max_steps,
             embedding_cache_dir=emb_cache,
             local_files_only=offline,
+            synthetic_negative_ratio=float(synthetic_negative_ratio),
+            synthetic_forbidden_texts=[str(c.get("claim", "")) for c in scifact_dev],
         )
         if seed_pos == 0 and benchmark_squeeze:
             squeeze_benchmark_receipt = gpu_verifier.benchmark_scifact_squeeze(
@@ -1365,6 +1368,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include explicitly labeled MIT-split PubMedQA domain-prior evaluation.",
     )
+    p.add_argument(
+        "--synthetic-negative-ratio",
+        type=float,
+        default=0.0,
+        help="Add minimal-edit hard negatives from SciFact train_fit at this ratio to natural negatives (#41).",
+    )
     p.add_argument("--json", action="store_true", help="Print full JSON report to stdout.")
     return p
 
@@ -1391,6 +1400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             compile_gpu=bool(args.compile_gpu),
             benchmark_squeeze=not bool(args.skip_squeeze_benchmark),
             pubmedqa_domain_calib=bool(args.pubmedqa_domain_calib),
+            synthetic_negative_ratio=float(args.synthetic_negative_ratio),
         )
     except (
         FileNotFoundError,

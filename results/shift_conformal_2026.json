@@ -1,0 +1,597 @@
+{
+  "issue": 40,
+  "alpha": 0.1,
+  "n_splits": 10,
+  "target_slice_fraction": 0.2,
+  "primary_similarity_temperature": 0.1,
+  "n_source_calibration": 224,
+  "source_calibration_label_counts": {
+    "SUPPORT": 93,
+    "CONTRADICT": 52,
+    "NEI": 79
+  },
+  "targets": {
+    "sciver": {
+      "n_items": 1000,
+      "a_committed": {
+        "n_eval_per_split": 800,
+        "coverage": 0.7375,
+        "coverage_std": 0.0058,
+        "avg_set_size": 2.1849,
+        "avg_set_size_std": 0.0088,
+        "singleton_rate": 0.1618,
+        "singleton_rate_std": 0.0047,
+        "wilson_95_ci_mean_bounds": [
+          0.7059,
+          0.7668
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.6498,
+          "CONTRADICT": 0.827
+        }
+      },
+      "b_target_only": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8956,
+        "coverage_std": 0.0193,
+        "avg_set_size": 2.6912,
+        "avg_set_size_std": 0.0397,
+        "singleton_rate": 0.0541,
+        "singleton_rate_std": 0.014,
+        "wilson_95_ci_mean_bounds": [
+          0.8726,
+          0.9149
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.898,
+          "CONTRADICT": 0.8932
+        }
+      },
+      "c_similarity_T0.05": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0
+        },
+        "mean_kish_ess": 3.2
+      },
+      "c_similarity_T0.1": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0
+        },
+        "mean_kish_ess": 13.95
+      },
+      "c_similarity_T0.3": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0
+        },
+        "mean_kish_ess": 44.35
+      },
+      "c_similarity_T1.0": {
+        "n_eval_per_split": 800,
+        "coverage": 0.746,
+        "coverage_std": 0.0065,
+        "avg_set_size": 2.2786,
+        "avg_set_size_std": 0.007,
+        "singleton_rate": 0.1529,
+        "singleton_rate_std": 0.0045,
+        "wilson_95_ci_mean_bounds": [
+          0.7147,
+          0.7749
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.654,
+          "CONTRADICT": 0.8399
+        },
+        "mean_kish_ess": 51.37
+      },
+      "c_similarity_T3.0": {
+        "n_eval_per_split": 800,
+        "coverage": 0.7391,
+        "coverage_std": 0.0059,
+        "avg_set_size": 2.2554,
+        "avg_set_size_std": 0.0069,
+        "singleton_rate": 0.158,
+        "singleton_rate_std": 0.0042,
+        "wilson_95_ci_mean_bounds": [
+          0.7076,
+          0.7684
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.6498,
+          "CONTRADICT": 0.8303
+        },
+        "mean_kish_ess": 51.93
+      },
+      "d_pooled": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8289,
+        "coverage_std": 0.0113,
+        "avg_set_size": 2.6641,
+        "avg_set_size_std": 0.0185,
+        "singleton_rate": 0.0989,
+        "singleton_rate_std": 0.009,
+        "wilson_95_ci_mean_bounds": [
+          0.8012,
+          0.8534
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.8114,
+          "CONTRADICT": 0.8467
+        },
+        "mean_kish_ess": 136.37
+      }
+    },
+    "claimcheck": {
+      "n_items": 108,
+      "a_committed": {
+        "n_eval_per_split": 86,
+        "coverage": 0.5907,
+        "coverage_std": 0.0171,
+        "avg_set_size": 1.5,
+        "avg_set_size_std": 0.0244,
+        "singleton_rate": 0.6477,
+        "singleton_rate_std": 0.0173,
+        "wilson_95_ci_mean_bounds": [
+          0.4851,
+          0.6885
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.2407,
+          "CONTRADICT": 0.3571,
+          "NEI": 0.8733
+        }
+      },
+      "b_target_only": {
+        "n_eval_per_split": 86,
+        "coverage": 0.9326,
+        "coverage_std": 0.0422,
+        "avg_set_size": 2.714,
+        "avg_set_size_std": 0.0766,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.8613,
+          0.9669
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 0.8429,
+          "NEI": 0.92
+        }
+      },
+      "c_similarity_T0.05": {
+        "n_eval_per_split": 86,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9572,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 3.93
+      },
+      "c_similarity_T0.1": {
+        "n_eval_per_split": 86,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9572,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 15.1
+      },
+      "c_similarity_T0.3": {
+        "n_eval_per_split": 86,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9572,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 45.96
+      },
+      "c_similarity_T1.0": {
+        "n_eval_per_split": 86,
+        "coverage": 0.5988,
+        "coverage_std": 0.0166,
+        "avg_set_size": 1.5256,
+        "avg_set_size_std": 0.0279,
+        "singleton_rate": 0.6477,
+        "singleton_rate_std": 0.0173,
+        "wilson_95_ci_mean_bounds": [
+          0.4932,
+          0.696
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.2407,
+          "CONTRADICT": 0.3571,
+          "NEI": 0.8889
+        },
+        "mean_kish_ess": 51.51
+      },
+      "c_similarity_T3.0": {
+        "n_eval_per_split": 86,
+        "coverage": 0.5988,
+        "coverage_std": 0.0166,
+        "avg_set_size": 1.5163,
+        "avg_set_size_std": 0.029,
+        "singleton_rate": 0.6477,
+        "singleton_rate_std": 0.0173,
+        "wilson_95_ci_mean_bounds": [
+          0.4932,
+          0.696
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.2407,
+          "CONTRADICT": 0.3571,
+          "NEI": 0.8889
+        },
+        "mean_kish_ess": 51.95
+      },
+      "d_pooled": {
+        "n_eval_per_split": 86,
+        "coverage": 0.8919,
+        "coverage_std": 0.0541,
+        "avg_set_size": 2.7407,
+        "avg_set_size_std": 0.1096,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.8111,
+          0.9391
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.8222,
+          "CONTRADICT": 1.0,
+          "NEI": 0.9
+        },
+        "mean_kish_ess": 14.86
+      }
+    },
+    "pubmedqa": {
+      "n_items": 1000,
+      "a_committed": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8797,
+        "coverage_std": 0.0049,
+        "avg_set_size": 2.1844,
+        "avg_set_size_std": 0.0083,
+        "singleton_rate": 0.0369,
+        "singleton_rate_std": 0.0049,
+        "wilson_95_ci_mean_bounds": [
+          0.8554,
+          0.9005
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.9658,
+          "CONTRADICT": 0.9278,
+          "NEI": 0.3
+        }
+      },
+      "b_target_only": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8979,
+        "coverage_std": 0.0353,
+        "avg_set_size": 2.7433,
+        "avg_set_size_std": 0.0859,
+        "singleton_rate": 0.0643,
+        "singleton_rate_std": 0.0215,
+        "wilson_95_ci_mean_bounds": [
+          0.8753,
+          0.9166
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.8805,
+          "CONTRADICT": 0.9174,
+          "NEI": 0.925
+        }
+      },
+      "c_similarity_T0.05": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 2.24
+      },
+      "c_similarity_T0.1": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 9.81
+      },
+      "c_similarity_T0.3": {
+        "n_eval_per_split": 800,
+        "coverage": 1.0,
+        "coverage_std": 0.0,
+        "avg_set_size": 3.0,
+        "avg_set_size_std": 0.0,
+        "singleton_rate": 0.0,
+        "singleton_rate_std": 0.0,
+        "wilson_95_ci_mean_bounds": [
+          0.9952,
+          1.0
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 1.0,
+          "CONTRADICT": 1.0,
+          "NEI": 1.0
+        },
+        "mean_kish_ess": 42.95
+      },
+      "c_similarity_T1.0": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8907,
+        "coverage_std": 0.0053,
+        "avg_set_size": 2.2601,
+        "avg_set_size_std": 0.009,
+        "singleton_rate": 0.0361,
+        "singleton_rate_std": 0.0046,
+        "wilson_95_ci_mean_bounds": [
+          0.8672,
+          0.9105
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.9658,
+          "CONTRADICT": 0.9337,
+          "NEI": 0.3818
+        },
+        "mean_kish_ess": 51.32
+      },
+      "c_similarity_T3.0": {
+        "n_eval_per_split": 800,
+        "coverage": 0.8846,
+        "coverage_std": 0.0052,
+        "avg_set_size": 2.2394,
+        "avg_set_size_std": 0.0092,
+        "singleton_rate": 0.0361,
+        "singleton_rate_std": 0.0046,
+        "wilson_95_ci_mean_bounds": [
+          0.8606,
+          0.9049
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.9658,
+          "CONTRADICT": 0.9278,
+          "NEI": 0.3443
+        },
+        "mean_kish_ess": 51.93
+      },
+      "d_pooled": {
+        "n_eval_per_split": 800,
+        "coverage": 0.9022,
+        "coverage_std": 0.0216,
+        "avg_set_size": 2.6891,
+        "avg_set_size_std": 0.0926,
+        "singleton_rate": 0.0599,
+        "singleton_rate_std": 0.0167,
+        "wilson_95_ci_mean_bounds": [
+          0.8799,
+          0.9208
+        ],
+        "coverage_by_class": {
+          "SUPPORT": 0.9213,
+          "CONTRADICT": 0.9044,
+          "NEI": 0.8
+        },
+        "mean_kish_ess": 68.83
+      }
+    }
+  },
+  "scifact_dev_candidate_pairs": {
+    "a_committed": {
+      "n": 323,
+      "coverage": 0.9040247678018576,
+      "wilson_95_ci": [
+        0.8669913151923553,
+        0.9315609888566395
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 0.9710144927536232,
+        "CONTRADICT": 0.7887323943661971,
+        "NEI": 0.8947368421052632
+      },
+      "avg_set_size": 2.0928792569659445,
+      "singleton_rate": 0.16718266253869968
+    },
+    "c_similarity_T0.05": {
+      "n": 323,
+      "coverage": 1.0,
+      "wilson_95_ci": [
+        0.9882467211027792,
+        1.0
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 1.0,
+        "CONTRADICT": 1.0,
+        "NEI": 1.0
+      },
+      "avg_set_size": 3.0,
+      "singleton_rate": 0.0,
+      "mean_kish_ess": 1.6813828311155288
+    },
+    "c_similarity_T0.1": {
+      "n": 323,
+      "coverage": 1.0,
+      "wilson_95_ci": [
+        0.9882467211027792,
+        1.0
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 1.0,
+        "CONTRADICT": 1.0,
+        "NEI": 1.0
+      },
+      "avg_set_size": 3.0,
+      "singleton_rate": 0.0,
+      "mean_kish_ess": 6.147334617668605
+    },
+    "c_similarity_T0.3": {
+      "n": 323,
+      "coverage": 1.0,
+      "wilson_95_ci": [
+        0.9882467211027792,
+        1.0
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 1.0,
+        "CONTRADICT": 1.0,
+        "NEI": 1.0
+      },
+      "avg_set_size": 3.0,
+      "singleton_rate": 0.0,
+      "mean_kish_ess": 39.11243428123571
+    },
+    "c_similarity_T1.0": {
+      "n": 323,
+      "coverage": 0.9256965944272446,
+      "wilson_95_ci": [
+        0.8918236920841457,
+        0.9495628351705424
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 0.9710144927536232,
+        "CONTRADICT": 0.8028169014084507,
+        "NEI": 0.9473684210526315
+      },
+      "avg_set_size": 2.1857585139318885,
+      "singleton_rate": 0.16408668730650156,
+      "mean_kish_ess": 51.049495131942976
+    },
+    "c_similarity_T3.0": {
+      "n": 323,
+      "coverage": 0.9195046439628483,
+      "wilson_95_ci": [
+        0.8846702539345305,
+        0.9444779238328166
+      ],
+      "coverage_by_class": {
+        "SUPPORT": 0.9710144927536232,
+        "CONTRADICT": 0.7887323943661971,
+        "NEI": 0.9385964912280702
+      },
+      "avg_set_size": 2.1578947368421053,
+      "singleton_rate": 0.16718266253869968,
+      "mean_kish_ess": 51.90866652924435
+    }
+  },
+  "decision": {
+    "vacuous_set_size_cutoff": 2.9,
+    "vacuous_similarity_variants": [
+      "c_similarity_T0.05",
+      "c_similarity_T0.1",
+      "c_similarity_T0.3"
+    ],
+    "success_by_variant": {
+      "c_similarity_T0.05": false,
+      "c_similarity_T0.1": false,
+      "c_similarity_T0.3": false,
+      "c_similarity_T1.0": false,
+      "c_similarity_T3.0": false,
+      "d_pooled": false
+    },
+    "best_nonvacuous_sciver_gain_c_over_0_738": 0.008,
+    "kill_c_gain_below_0_05": true,
+    "kill_b_matches_d": false,
+    "kill_weighting_path": true
+  },
+  "committed_baselines": {
+    "sciver": {
+      "coverage": 0.738,
+      "avg_set_size": 2.187
+    },
+    "claimcheck": {
+      "coverage": 0.583,
+      "avg_set_size": 1.481
+    }
+  },
+  "elapsed_seconds": {
+    "suite_fit_and_eval": 605.3,
+    "total": 618.2
+  }
+}
