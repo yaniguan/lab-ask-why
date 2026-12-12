@@ -93,6 +93,22 @@ Zero-shot cross-benchmark evaluation (`data_source = "real_downloaded"`, SHA-256
 
 For reference, the standalone zero-parameter lexical demo (`python demo/why_probe.py`, verified against `demo/output.txt` in CI) achieves `0.483` `Hit@1`, `0.813` `Hit@3` (`0.826` `SUPPORT`, `0.789` `CONTRADICT`), `0.658` `Sentence-Recall@3`, `0.775` `Rationale-Set-Recall@3`, `0.765` `NOINFO` AUROC, and `0.880` open-corpus `doc_recall@5` (`0.596` `sentence_hit@3`).
 
+### Wave 8 GPU Receipt (`results/wave8_scifact_gpu_results.json`)
+
+Archived receipt from `scripts/train_scifact_gpu.py` (`schema_version = lab-ask-why-wave8-scifact-gpu/v1`, `data_source = "real_downloaded"`, `is_smoke = false`): `BAAI/bge-small-en-v1.5` + `cross-encoder/nli-deberta-v3-small` fine-tuned on `SciFact train` only, seeds `[0, 1, 2]`, `4` epochs, one `NVIDIA L40S`. Values are mean +- population std across the three seeds, as stored in `summary_mean_std` (checked against `per_seed` by `tests/test_wave8_gpu_receipt.py`):
+
+| Metric | Mean +- Std (`3` seeds) |
+|---|---:|
+| `SciFact dev` Oracle Rationale `Hit@1` | `0.740` +- `0.022` |
+| `SciFact dev` Oracle Rationale `MRR` | `0.841` +- `0.013` |
+| `SciFact dev` Open-Corpus `doc_recall@5` | `0.900` +- `0.000` |
+| `SciFact dev` Official Abstract `Label-Only F1` | `0.453` +- `0.011` |
+| `SciFact dev` 3-Way Stance `Macro-F1` | `0.655` +- `0.016` |
+| `SciFact dev` 90% Conformal Coverage | `0.907` +- `0.012` |
+| `PubMedQA` 3-Way `Accuracy` | `0.462` +- `0.020` |
+| `ConflictBank` `CB_qa` Conflict `Balanced Acc` | `0.837` +- `0.012` |
+| `ConflictBank` `CB_qa` Negative-Control FPR | `0.010` +- `0.000` |
+
 ---
 
 ## 5. History
