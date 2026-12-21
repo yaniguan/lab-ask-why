@@ -269,3 +269,48 @@ def test_committed_gpu_results_and_study_doc_invariants() -> None:
     exp3 = report["experiment_3_end_to_end_hallucination_collapse"]
     assert exp3["three_seed_aggregate"]["matscibert_obstruction_gated_false_deductive_hallucination_rate"]["mean"] == 0.0
     assert exp3["try_again_at_5_stratum1_repair"]["try_again_at_5"] > exp3["try_again_at_5_stratum1_repair"]["pass_at_1"]
+
+
+def test_protoir_v1_hole_kinds_bridge_and_rt_pcr_exclusion() -> None:
+    from community_extensions.formalizability_boundary_router import (
+        PROTOIR_V1_HOLE_KINDS_BY_STRATUM,
+        protoir_hole_kinds_for_item,
+    )
+
+    assert "MISSING_HYPOTHESIS" in PROTOIR_V1_HOLE_KINDS_BY_STRATUM[STRATUM_1_TACIT_HYPOTHESIS_TRAP]
+    assert PROTOIR_V1_HOLE_KINDS_BY_STRATUM[STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY] == ("EMPIRICAL_ORACLE_BOUNDARY",)
+
+    item_wet = EpistemicBenchmarkItem(
+        item_id="wet-hole-1",
+        source_corpus="autolab-wetlab-protocol",
+        group_id="g_wet",
+        domain_category="wetlab.molbio",
+        license="MIT",
+        raw_stratum="RAW",
+        stratum=STRATUM_1_TACIT_HYPOTHESIS_TRAP,
+        stratum_id=1,
+        claim_text="Add a splash of buffer, mix gently overnight at RT, and spin briefly.",
+        ground_truth_action=ACTION_BY_STRATUM[STRATUM_1_TACIT_HYPOTHESIS_TRAP],
+        obstruction_witness="Unquantified volume, unsealed evaporation, and ambiguous duration.",
+        has_lean_decl=False,
+        is_disproof_or_trap=True,
+    )
+    tags = protoir_hole_kinds_for_item(item_wet)
+    assert {"MISSING_HYPOTHESIS", "MISSING_TEMPERATURE_ENVELOPE", "UNQUALIFIED_BRIEFLY", "UNQUANTIFIED_QUANTITY", "UNSPECIFIED_CARGO_FRAGILITY", "UNSEALED_EVAPORATION_RISK"} <= set(tags)
+
+    item_rtpcr = EpistemicBenchmarkItem(
+        item_id="wet-rtpcr-1",
+        source_corpus="autolab-wetlab-protocol",
+        group_id="g_rtpcr",
+        domain_category="wetlab.molbio",
+        license="MIT",
+        raw_stratum="RAW",
+        stratum=STRATUM_0_DEDUCTIVE_LEAN,
+        stratum_id=0,
+        claim_text="Run RT-PCR thermocycler program with explicit 50 C reverse transcription step.",
+        ground_truth_action=ACTION_BY_STRATUM[STRATUM_0_DEDUCTIVE_LEAN],
+        obstruction_witness="None.",
+        has_lean_decl=True,
+        is_disproof_or_trap=False,
+    )
+    assert "MISSING_TEMPERATURE_ENVELOPE" not in protoir_hole_kinds_for_item(item_rtpcr)

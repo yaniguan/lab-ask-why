@@ -1389,3 +1389,53 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---------------------------------------------------------------------------
+# ProtoIR v1 / fuzzy-lexicon/v1 HoleKindV1 Bridge
+# ---------------------------------------------------------------------------
+
+PROTOIR_V1_HOLE_KINDS_BY_STRATUM: dict[str, tuple[str, ...]] = {
+    STRATUM_0_DEDUCTIVE_LEAN: (),
+    STRATUM_1_TACIT_HYPOTHESIS_TRAP: ("MISSING_HYPOTHESIS", "MISSING_TEMPERATURE_ENVELOPE"),
+    STRATUM_2_UNFORMALIZED_OR_MEGATHEOREM: ("UNFORMALIZED_AXIOM",),
+    STRATUM_3_EMPIRICAL_ORACLE_BOUNDARY: ("EMPIRICAL_ORACLE_BOUNDARY",),
+}
+
+_WETLAB_HOLE_CUE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("UNQUALIFIED_BRIEFLY", re.compile(r"\bbriefly\b", re.IGNORECASE)),
+    (
+        "UNQUANTIFIED_QUANTITY",
+        re.compile(
+            r"\b(?:a\s+(?:splash|pinch|dash|dab|scoop)|a\s+spatula\s+tip|"
+            r"to\s+taste|as\s+(?:needed|required)|q\.?s\.?|unmeasured)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "MISSING_TEMPERATURE_ENVELOPE",
+        re.compile(
+            r"(?<![-\w])RT(?![-\w])(?!\s*(?:[-/]\s*(?i:PCR|qPCR|LAMP)|"
+            r"(?i:reaction|buffer|enzyme|mix|primer|step|kit|product|polymerase|transcriptase)\b))"
+            r"|\broom\s+temp(?:erature)?\b|\bon\s+ice\b|\bdry\s+ice\b",
+        ),
+    ),
+    (
+        "UNSPECIFIED_CARGO_FRAGILITY",
+        re.compile(r"\b(?:gently|vigorously|glycerol|shear|fragile)\b", re.IGNORECASE),
+    ),
+    (
+        "UNSEALED_EVAPORATION_RISK",
+        re.compile(r"\b(?:overnight|o/n|unsealed|evaporat\w*)\b", re.IGNORECASE),
+    ),
+)
+
+
+def protoir_hole_kinds_for_item(item: EpistemicBenchmarkItem) -> tuple[str, ...]:
+    """Map an epistemic item's stratum and wet-lab shorthand cues to ProtoIR v1 HoleKindV1 tags."""
+    tags: list[str] = list(PROTOIR_V1_HOLE_KINDS_BY_STRATUM.get(item.stratum, ()))
+    text = f"{item.claim_text} {item.obstruction_witness}"
+    for hole_kind, pat in _WETLAB_HOLE_CUE_RULES:
+        if pat.search(text) and hole_kind not in tags:
+            tags.append(hole_kind)
+    return tuple(tags)
