@@ -30,6 +30,19 @@ from lab_ask_why.frontier_verifier import (  # noqa: E402
 )
 from lab_ask_why.hard_negatives import EDIT_TYPES, entities, generate_hard_negatives  # noqa: E402
 
+# Measured on train_fit with the generator before the #46 fix (commit c1feaff), using
+# ``audit_contradict_labels`` (window 4, stemmed claim tokens). Kept for the before/after record.
+PRE_ISSUE_46_TRAIN_FIT = {
+    "generator_commit": "c1feaff",
+    "selected_by_kind": {"numeric": 57, "direction": 112, "negation": 158, "entity_swap": 63, "paraphrase": 87,
+                         "noinfo_adjacent": 220},
+    "contradict_label_audit": {
+        "numeric": {"n": 57, "unedited_gold_sentence_in_context": 36, "edit_not_near_claim": 31},
+        "direction": {"n": 112, "unedited_gold_sentence_in_context": 69, "edit_not_near_claim": 47},
+        "negation": {"n": 158, "unedited_gold_sentence_in_context": 89, "edit_not_near_claim": 60},
+    },
+}
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -63,11 +76,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     out: dict[str, Any] = {
         "issue": 41,
+        "label_validity_fix_issue": 46,
         "source": "SciFact claims_train (train_fit 75% / train_calib 25%, seed 2026)",
         "forbidden_texts": "SciFact claims_dev",
         "train_fit": hn_fit.stats,
         "train_calib": hn_cal.stats,
         "leakage_audit_train_fit": audit,
+        "contradict_label_audit_train_fit": {"before_issue_46": PRE_ISSUE_46_TRAIN_FIT,
+                                             "after": {"selected_by_kind": hn_fit.stats["selected_by_kind"],
+                                                       "contradict_label_audit": hn_fit.stats["contradict_label_audit"]}},
         "examples_train_fit": examples,
     }
     if not args.no_score:

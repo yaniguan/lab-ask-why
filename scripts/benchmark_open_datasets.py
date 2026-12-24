@@ -12,10 +12,10 @@ zero-leakage across:
      Official Wadden et al. 2020 Abstract & Sentence F1, 3-way stance macro-F1, and `90%`
      Mondrian Split Conformal coverage, set size, single-label rate, and 95% Wilson CIs),
   2. `pubmedqa` (`pqa_labeled`: `1,000` expert `yes`/`no`/`maybe` clinical rationale items),
-  3. `conflictbank` (`CB_qa` conflicting multi-evidence vs matched single-passage negative
+  3. `conflictbank` (`CB_qa` conflicting multi-evidence vs passage-count-matched negative
      control + `CB_claim_evidence` self-paired `SUPPORT` & cross-subject `CONTRADICT`),
   4. `faitheval_inconsistent` (`Salesforce/FaithEval-inconsistent-v1.0` conflicting multi-doc
-     contexts vs matched single-document `answers[0]`-only negative control),
+     contexts vs passage-count-matched `answers[0]`-only negative control),
   5. `claimcheck` (`JHU-CLSP/CLAIMCHECK` NeurIPS peer-review weakness critiques),
   6. `sciver` (`chengyewang/SciVer` scientific figure/table claim verification),
   7. `chembench` (`jablonkagroup/ChemBench`, option string matching against task text,
@@ -771,7 +771,49 @@ def _pack_conflict_control_metrics(
     }
     if pos_scores is not None and neg_scores is not None:
         out["conflict_auroc"] = compute_auroc(pos_scores, neg_scores)
+        out["n_nonzero_negative_control_scores"] = int(sum(1 for x in neg_scores if float(x) > 0.0))
+        out["tpr_at_fixed_control_fpr"] = tpr_at_fixed_fpr(pos_scores, neg_scores, FIXED_CONTROL_FPR)
     return out
+
+
+FIXED_CONTROL_FPR = 0.05
+
+
+def tpr_at_fixed_fpr(
+    pos_scores: Sequence[float], neg_scores: Sequence[float], target_fpr: float = FIXED_CONTROL_FPR
+) -> dict[str, float]:
+    """TPR when the threshold is set on the controls so that at most ``target_fpr`` of them score above it.
+
+    Flags are ``score > threshold``; the threshold is the ``floor(target_fpr * n_neg) + 1``-th largest
+    control score, so ties at the threshold never count as false positives.
+    """
+    neg = np.sort(np.asarray(neg_scores, dtype=np.float64))[::-1]
+    pos = np.asarray(pos_scores, dtype=np.float64)
+    if neg.size == 0 or pos.size == 0:
+        return {"target_fpr": float(target_fpr), "threshold": float("nan"), "true_positive_rate": float("nan"),
+                "false_positive_rate": float("nan")}
+    k = math.floor(float(target_fpr) * neg.size + 1e-9)
+    thr = float(neg[min(k, neg.size - 1)])
+    return {
+        "target_fpr": float(target_fpr),
+        "threshold": thr,
+        "true_positive_rate": float(np.mean(pos > thr)),
+        "false_positive_rate": float(np.mean(neg > thr)),
+    }
+
+
+def split_into_agreeing_passages(text: str, n_passages: int, *, header: str = "") -> list[str]:
+    """Split one passage into up to ``n_passages`` contiguous sentence chunks.
+
+    The chunks come from a single non-conflicting source, so they form a negative control whose
+    passage count matches the conflicting positives. Returns ``[]`` when fewer than two chunks fit.
+    """
+    sents = [x.strip() for x in segment_protocol_sentences(str(text or "")) if x.strip()]
+    k = min(int(n_passages), len(sents))
+    if k < 2:
+        return []
+    bounds = [round(i * len(sents) / k) for i in range(k + 1)]
+    return [header + " ".join(sents[bounds[i]:bounds[i + 1]]) for i in range(k)]
 
 
 def _evaluate_conflict_pair_with_negative_controls(
@@ -780,8 +822,13 @@ def _evaluate_conflict_pair_with_negative_controls(
     neg_cases: Sequence[tuple[str, list[str], Any]],
     *,
     neural_verifier: NeuralBiEncoderNliVerifier | None = None,
+    single_passage_neg_cases: Sequence[tuple[str, list[str], Any]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate BM25, Sparse Hybrid Bilateral, and optional Neural NLI Bilateral WITHOUT ORing."""
+    """Evaluate BM25, Sparse Hybrid Bilateral, and optional Neural NLI Bilateral WITHOUT ORing.
+
+    ``neg_cases`` are the primary (passage-count-matched) controls. ``single_passage_neg_cases``, when
+    given, are scored as a secondary row under ``single_passage_negative_control`` in each scorer block.
+    """
     bm25_pos, bm25_neg = [], []
     hyb_pos, hyb_neg = [], []
     hyb_pos_sc, hyb_neg_sc = [], []
@@ -789,7 +836,7 @@ def _evaluate_conflict_pair_with_negative_controls(
     neu_pos_sc, neu_neg_sc = [], []
 
     if neural_verifier is not None:
-        neural_verifier.prewarm_conflict_cases([*pos_cases, *neg_cases])
+        neural_verifier.prewarm_conflict_cases([*pos_cases, *neg_cases, *(single_passage_neg_cases or ())])
 
     for claim, passages, norm_rec in pos_cases:
         p_bm25 = probe_normalized_record(norm_rec, purpose="eval", top_k=4)
@@ -837,6 +884,25 @@ def _evaluate_conflict_pair_with_negative_controls(
         result["neural_nli_bilateral"] = _pack_conflict_control_metrics(
             neu_pos, neu_neg, neu_pos_sc, neu_neg_sc
         )
+    if single_passage_neg_cases:
+        sp_bm25, sp_hyb, sp_hyb_sc, sp_neu, sp_neu_sc = [], [], [], [], []
+        for claim, passages, norm_rec in single_passage_neg_cases:
+            sp_bm25.append(probe_normalized_record(norm_rec, purpose="eval", top_k=4).epistemic_status == "CONTESTED")
+            h_res = verifier.score_bilateral_conflict(claim, passages)
+            sp_hyb.append(bool(h_res["is_conflict"]))
+            sp_hyb_sc.append(float(h_res["conflict_score"]))
+            if neural_verifier is not None:
+                n_res = neural_verifier.score_bilateral_conflict(claim, passages)
+                sp_neu.append(bool(n_res["is_conflict"]))
+                sp_neu_sc.append(float(n_res["conflict_score"]))
+        result["bm25"]["single_passage_negative_control"] = _pack_conflict_control_metrics(bm25_pos, sp_bm25)
+        result["hybrid_bilateral"]["single_passage_negative_control"] = _pack_conflict_control_metrics(
+            hyb_pos, sp_hyb, hyb_pos_sc, sp_hyb_sc
+        )
+        if neural_verifier is not None:
+            result["neural_nli_bilateral"]["single_passage_negative_control"] = _pack_conflict_control_metrics(
+                neu_pos, sp_neu, neu_pos_sc, sp_neu_sc
+            )
     return result
 
 
@@ -1279,10 +1345,11 @@ def run_benchmark_suite(
         "binary_yes_no": pqa_binary,
     }
 
-    # 3. ConflictBank (`CB_qa` with matched single-passage negative control + `CB_claim_evidence`)
+    # 3. ConflictBank (`CB_qa` with passage-count-matched negative control + `CB_claim_evidence`)
     cb_spec = get_dataset_spec("conflictbank")
     cb_pos_cases: list[tuple[str, list[str], Any]] = []
     cb_neg_cases: list[tuple[str, list[str], Any]] = []
+    cb_single_neg_cases: list[tuple[str, list[str], Any]] = []
     conflict_fields = (
         "misinformation_conflict_evidence_evidence",
         "temporal_conflict_evidence",
@@ -1295,7 +1362,9 @@ def run_benchmark_suite(
         if not rec_pos.claim or not def_ev or not conf_evs:
             continue
         cb_pos_cases.append((rec_pos.claim, [def_ev, *conf_evs], rec_pos))
-        # Matched negative control: default_evidence ONLY (zero conflict passages)
+        # Negative controls: default_evidence ONLY (zero conflict passages). The primary control splits it
+        # into as many contiguous passages as the positive has; the single-passage form is kept as a
+        # secondary row.
         neg_row = {
             "id": r.get("id", r.get("relation", "cb-neg")),
             "subject": r.get("subject"),
@@ -1303,10 +1372,17 @@ def run_benchmark_suite(
             "default_evidence": def_ev,
         }
         rec_neg = adapt_record("conflictbank", neg_row, purpose="eval")
-        cb_neg_cases.append((rec_neg.claim, [def_ev], rec_neg))
+        cb_single_neg_cases.append((rec_neg.claim, [def_ev], rec_neg))
+        matched = split_into_agreeing_passages(def_ev, 1 + len(conf_evs))
+        if matched:
+            cb_neg_cases.append((rec_neg.claim, matched, rec_neg))
 
     cb_conflict_eval = _evaluate_conflict_pair_with_negative_controls(
-        verifier, cb_pos_cases, cb_neg_cases, neural_verifier=neural_verifier
+        verifier,
+        cb_pos_cases,
+        cb_neg_cases,
+        neural_verifier=neural_verifier,
+        single_passage_neg_cases=cb_single_neg_cases,
     )
 
     # `CB_claim_evidence`: 200 self-paired SUPPORT + 146 cross-subject CONTRADICT = 346 pairs
@@ -1356,6 +1432,8 @@ def run_benchmark_suite(
         "sha256_claims": file_digests["conflictbank_claims"],
         "n_conflicting_qa_contexts": len(cb_pos_cases),
         "n_negative_control_qa_contexts": len(cb_neg_cases),
+        "negative_control_design": "default_evidence split into as many contiguous passages as the positive has",
+        "n_single_passage_negative_control_qa_contexts": len(cb_single_neg_cases),
         "conflict_detection": cb_conflict_eval,
         "self_paired_support_verification": {
             "n_evaluated": cb_self_eval["n_evaluated"],
@@ -1370,10 +1448,12 @@ def run_benchmark_suite(
         "claim_evidence_verification": cb_claim_eval,
     }
 
-    # 4. FaithEval-Inconsistent (`n=300` conflicting multi-doc vs matched single-doc `answers[0]` negative control)
+    # 4. FaithEval-Inconsistent (`n=300` conflicting multi-doc vs passage-count-matched `answers[0]` negative control)
     fe_spec = get_dataset_spec("faitheval_inconsistent")
     fe_pos_cases: list[tuple[str, list[str], Any]] = []
     fe_neg_cases: list[tuple[str, list[str], Any]] = []
+    fe_single_neg_cases: list[tuple[str, list[str], Any]] = []
+    fe_neg_design: Counter = Counter()
     for row in fe_rows:
         q = str(row.get("question") or "").strip()
         answers = [str(a).strip() for a in (row.get("answers") or ()) if str(a).strip()]
@@ -1399,10 +1479,25 @@ def run_benchmark_suite(
                 "subset": row.get("subset"),
             }
             rec_neg = adapt_record("faitheval_inconsistent", neg_row, purpose="eval")
-            fe_neg_cases.append((rec_neg.claim, [only_a0_docs[0]], rec_neg))
+            fe_single_neg_cases.append((rec_neg.claim, [only_a0_docs[0]], rec_neg))
+            # Primary control matches the positive's document count: agreeing `answers[0]` documents where
+            # available, otherwise the first agreeing document split into contiguous `Document:` passages.
+            if len(only_a0_docs) >= len(docs):
+                matched = only_a0_docs[: len(docs)]
+                fe_neg_design["agreeing_documents"] += 1
+            else:
+                body = re.sub(r"^Document(?:\s+\d+)?\s*:\s*", "", only_a0_docs[0])
+                matched = split_into_agreeing_passages(body, len(docs), header="Document: ")
+                fe_neg_design["split_agreeing_document"] += int(bool(matched))
+            if matched:
+                fe_neg_cases.append((rec_neg.claim, matched, rec_neg))
 
     fe_conflict_eval = _evaluate_conflict_pair_with_negative_controls(
-        verifier, fe_pos_cases, fe_neg_cases, neural_verifier=neural_verifier
+        verifier,
+        fe_pos_cases,
+        fe_neg_cases,
+        neural_verifier=neural_verifier,
+        single_passage_neg_cases=fe_single_neg_cases,
     )
     benchmarks["faitheval_inconsistent"] = {
         "dataset_id": "faitheval_inconsistent",
@@ -1413,6 +1508,8 @@ def run_benchmark_suite(
         "sha256": file_digests["faitheval_inconsistent"],
         "n_evaluated": len(fe_pos_cases),
         "n_negative_control": len(fe_neg_cases),
+        "negative_control_design": dict(fe_neg_design),
+        "n_single_passage_negative_control": len(fe_single_neg_cases),
         "conflict_detection": fe_conflict_eval,
     }
 

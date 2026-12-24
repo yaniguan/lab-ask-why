@@ -1,76 +1,113 @@
 {
   "issue": 41,
+  "label_validity_fix_issue": 46,
   "source": "SciFact claims_train (train_fit 75% / train_calib 25%, seed 2026)",
   "forbidden_texts": "SciFact claims_dev",
   "train_fit": {
     "n_source_support_rationales": 277,
     "available_by_kind": {
-      "numeric": 57,
-      "direction": 112,
-      "negation": 158,
+      "numeric": 10,
+      "direction": 29,
+      "negation": 46,
       "entity_swap": 63,
       "paraphrase": 87,
       "noinfo_adjacent": 220
     },
     "selected_by_kind": {
-      "numeric": 57,
-      "direction": 112,
-      "negation": 158,
+      "numeric": 10,
+      "direction": 29,
+      "negation": 46,
       "entity_swap": 63,
-      "paraphrase": 87,
-      "noinfo_adjacent": 220
+      "paraphrase": 74,
+      "noinfo_adjacent": 74
     },
     "selected_by_label": {
-      "CONTRADICT": 327,
-      "NEI": 283,
-      "SUPPORT": 87
+      "CONTRADICT": 85,
+      "NEI": 137,
+      "SUPPORT": 74
     },
     "dropped_for_forbidden_entities": {
       "noinfo_adjacent": 57,
       "entity_swap": 24,
       "paraphrase": 25,
-      "direction": 46,
-      "numeric": 9,
-      "negation": 43
+      "direction": 6,
+      "numeric": 1,
+      "negation": 9
+    },
+    "multi_sentence_rationales_without_contradict_edits": 150,
+    "contradict_label_audit": {
+      "numeric": {
+        "n": 10,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 0
+      },
+      "direction": {
+        "n": 29,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 0
+      },
+      "negation": {
+        "n": 46,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 2
+      }
     },
     "n_forbidden_entities": 178,
-    "n_edits": 390,
-    "n_controls": 307
+    "n_edits": 148,
+    "n_controls": 148
   },
   "train_calib": {
     "n_source_support_rationales": 93,
     "available_by_kind": {
-      "numeric": 15,
-      "direction": 32,
-      "negation": 50,
+      "numeric": 2,
+      "direction": 8,
+      "negation": 13,
       "entity_swap": 21,
       "paraphrase": 27,
       "noinfo_adjacent": 67
     },
     "selected_by_kind": {
-      "numeric": 15,
-      "direction": 32,
-      "negation": 50,
+      "numeric": 2,
+      "direction": 8,
+      "negation": 13,
       "entity_swap": 21,
-      "paraphrase": 27,
-      "noinfo_adjacent": 67
+      "paraphrase": 22,
+      "noinfo_adjacent": 22
     },
     "selected_by_label": {
-      "CONTRADICT": 97,
-      "NEI": 88,
-      "SUPPORT": 27
+      "CONTRADICT": 23,
+      "NEI": 43,
+      "SUPPORT": 22
     },
     "dropped_for_forbidden_entities": {
       "noinfo_adjacent": 26,
-      "numeric": 6,
+      "numeric": 1,
       "entity_swap": 6,
       "paraphrase": 9,
-      "direction": 10,
-      "negation": 13
+      "direction": 5,
+      "negation": 2
+    },
+    "multi_sentence_rationales_without_contradict_edits": 42,
+    "contradict_label_audit": {
+      "numeric": {
+        "n": 2,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 0
+      },
+      "direction": {
+        "n": 8,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 0
+      },
+      "negation": {
+        "n": 13,
+        "unedited_gold_sentence_in_context": 0,
+        "edit_not_near_claim": 1
+      }
     },
     "n_forbidden_entities": 178,
-    "n_edits": 118,
-    "n_controls": 94
+    "n_edits": 44,
+    "n_controls": 44
   },
   "leakage_audit_train_fit": {
     "edited_text_entities_in_dev_claims": 0,
@@ -78,46 +115,103 @@
     "claim_ids_in_dev": 0,
     "claim_ids_outside_train_fit": 0
   },
+  "contradict_label_audit_train_fit": {
+    "before_issue_46": {
+      "generator_commit": "c1feaff",
+      "selected_by_kind": {
+        "numeric": 57,
+        "direction": 112,
+        "negation": 158,
+        "entity_swap": 63,
+        "paraphrase": 87,
+        "noinfo_adjacent": 220
+      },
+      "contradict_label_audit": {
+        "numeric": {
+          "n": 57,
+          "unedited_gold_sentence_in_context": 36,
+          "edit_not_near_claim": 31
+        },
+        "direction": {
+          "n": 112,
+          "unedited_gold_sentence_in_context": 69,
+          "edit_not_near_claim": 47
+        },
+        "negation": {
+          "n": 158,
+          "unedited_gold_sentence_in_context": 89,
+          "edit_not_near_claim": 60
+        }
+      }
+    },
+    "after": {
+      "selected_by_kind": {
+        "numeric": 10,
+        "direction": 29,
+        "negation": 46,
+        "entity_swap": 63,
+        "paraphrase": 74,
+        "noinfo_adjacent": 74
+      },
+      "contradict_label_audit": {
+        "numeric": {
+          "n": 10,
+          "unedited_gold_sentence_in_context": 0,
+          "edit_not_near_claim": 0
+        },
+        "direction": {
+          "n": 29,
+          "unedited_gold_sentence_in_context": 0,
+          "edit_not_near_claim": 0
+        },
+        "negation": {
+          "n": 46,
+          "unedited_gold_sentence_in_context": 0,
+          "edit_not_near_claim": 2
+        }
+      }
+    }
+  },
   "examples_train_fit": {
     "numeric": [
       {
-        "claim": "One in five surgical randomized controlled trials are discontinued early.",
-        "original": "Of these, 21% (81/395) were discontinued early, most commonly owing to poor recruitment (44%, 36/81).",
-        "edited": "Of these, 7% (81/395) were discontinued early, most commonly owing to poor recruitment (44%, 36/81).",
+        "claim": "Risk of cardiovascular events can be cut by a third by using antihypertensive drug therapy among hemodialysis patients.",
+        "original": "Among 1202 patients who we identified in 5 studies, the overall benefit of antihypertensive therapy compared with the control or placebo group had a combined hazard ratio for cardiovascular events of 0.69 (95% CI: 0.56 to 0.84) using a fixed-effects model and 0.62 (95% CI: 0.45 to 0.86) using a random-effects model.",
+        "edited": "Among 400 patients who we identified in 5 studies, the overall benefit of antihypertensive therapy compared with the control or placebo group had a combined hazard ratio for cardiovascular events of 0.69 (95% CI: 0.56 to 0.84) using a fixed-effects model and 0.62 (95% CI: 0.45 to 0.86) using a random-effects model.",
         "label": "CONTRADICT"
       },
       {
-        "claim": "Type 1 Diabetes is associated with subtle perturbations in T reg development.",
-        "original": "Here, we have localized the type 1 diabetes (T1D) association in the interleukin 2 receptor alpha (IL2RA) gene region to two independent groups of SNPs, spanning overlapping regions of 14 and 40 kb, encompassing IL2RA intron 1 and the 5\u2032 regions of IL2RA and RBM17 (odds ratio = 2.04, 95% confidence interval = 1.70\u20132.45; P = 1.92 \u00d7 10\u221228; control frequency = 0.635).",
-        "edited": "Here, we have localized the type 1 diabetes (T1D) association in the interleukin 2 receptor alpha (IL2RA) gene region to two independent groups of SNPs, spanning overlapping regions of 14 and 13 kb, encompassing IL2RA intron 1 and the 5\u2032 regions of IL2RA and RBM17 (odds ratio = 2.04, 95% confidence interval = 1.70\u20132.45; P = 1.92 \u00d7 10\u221228; control frequency = 0.635).",
+        "claim": "32% of liver transplantation programs required patients to discontinue methadone treatment in 2001.",
+        "original": "Policies requiring discontinuation of methadone in 32% of all programs contradict the evidence base for efficacy of long-term replacement therapies and potentially result in relapse of previously stable patients.",
+        "edited": "Policies requiring discontinuation of methadone in 10% of all programs contradict the evidence base for efficacy of long-term replacement therapies and potentially result in relapse of previously stable patients.",
         "label": "CONTRADICT"
       }
     ],
     "direction": [
       {
-        "claim": "Cyclin A2 destruction is necessary to switch from unstable to stable kt-mt attachments in mitosis.",
-        "original": "The switch to more stable k-MT attachments in metaphase requires the proteasome-dependent destruction of cyclin A in prometaphase.",
-        "edited": "The switch to less stable k-MT attachments in metaphase requires the proteasome-dependent destruction of cyclin A in prometaphase.",
-        "label": "CONTRADICT"
-      },
-      {
         "claim": "Inhibiting HDAC6 increases survival of mice with ARID1A mutated tumors.",
         "original": "Inhibition of HDAC6 activity using a clinically applicable small-molecule inhibitor significantly improved the survival of mice bearing ARID1A-mutated tumours.",
         "edited": "Inhibition of HDAC6 activity using a clinically applicable small-molecule inhibitor significantly worsened the survival of mice bearing ARID1A-mutated tumours.",
+        "label": "CONTRADICT"
+      },
+      {
+        "claim": "Rotator cuff exercises are more effective than general exercise therapy in reducing pain and improving function of the shoulder.",
+        "original": "There was a significantly greater improvement in the Constant-Murley score in the specific exercise group than in the control exercise group (24 points (95% confidence interval 19 to 28.0) v 9 points (5 to 13); mean difference between group: 15 points (8.5 to 20.6)).",
+        "edited": "There was a significantly smaller improvement in the Constant-Murley score in the specific exercise group than in the control exercise group (24 points (95% confidence interval 19 to 28.0) v 9 points (5 to 13); mean difference between group: 15 points (8.5 to 20.6)).",
         "label": "CONTRADICT"
       }
     ],
     "negation": [
       {
-        "claim": "Nonhypertensive people who are 55 years old have a 90% chance of developing hypertension during their lifetime.",
-        "original": "RESULTS The residual lifetime risks for developing hypertension and stage 1 high blood pressure or higher (greater-than-or-equal to 140/90 mm Hg regardless of treatment) were 90% in both 55- and 65-year-old participants.",
-        "edited": "RESULTS The residual lifetime risks for developing hypertension and stage 1 high blood pressure or higher (greater-than-or-equal to 140/90 mm Hg regardless of treatment) were not 90% in both 55- and 65-year-old participants.",
+        "claim": "Side effects associated with antidepressants increases risk of stroke.",
+        "original": "The group of other antidepressants was associated with the highest adjusted hazard ratios for all cause mortality (1.66, 1.56 to 1.77), attempted suicide/self harm (5.16, 3.90 to 6.83), stroke/transient ischaemic attack (1.37, 1.22 to 1.55), fracture (1.64, 1.46 to 1.84), and epilepsy/seizures (2.24, 1.60 to 3.15), compared with when antidepressants were not being used.",
+        "edited": "The group of other antidepressants was associated with the highest adjusted hazard ratios for all cause mortality (1.66, 1.56 to 1.77), attempted suicide/self harm (5.16, 3.90 to 6.83), stroke/transient ischaemic attack (1.37, 1.22 to 1.55), fracture (1.64, 1.46 to 1.84), and epilepsy/seizures (2.24, 1.60 to 3.15), compared with when antidepressants were being used.",
         "label": "CONTRADICT"
       },
       {
-        "claim": "Commelina yellow mottle virus (ComYMV) has three typical badnavirus ORFs, capable of encoding proteins 23, 15, and 216 kD.",
-        "original": "Analysis of the genome sequence indicates that the genome is 7489 bp in size and that the transcribed strand contains three open reading frames capable of encoding proteins of 23, 15 and 216 kd.",
-        "edited": "Analysis of the genome sequence indicates that the genome is not 7489 bp in size and that the transcribed strand contains three open reading frames capable of encoding proteins of 23, 15 and 216 kd.",
+        "claim": "Bariatric surgery increases rates of postmenopausal breast cancer.",
+        "original": "No association was detected between bariatric surgery and fractures, cancer, or stroke.",
+        "edited": "No association was not detected between bariatric surgery and fractures, cancer, or stroke.",
         "label": "CONTRADICT"
       }
     ],
@@ -152,13 +246,13 @@
   },
   "sparse_hybrid_on_train_calib_pairs": {
     "direction": {
-      "n": 32,
-      "accuracy": 0.2188,
-      "gold_in_conformal_set": 0.7812,
+      "n": 8,
+      "accuracy": 0.125,
+      "gold_in_conformal_set": 0.875,
       "predicted": {
-        "SUPPORT": 11,
-        "CONTRADICT": 7,
-        "NEI": 14
+        "SUPPORT": 2,
+        "CONTRADICT": 1,
+        "NEI": 5
       }
     },
     "entity_swap": {
@@ -172,50 +266,50 @@
       }
     },
     "negation": {
-      "n": 50,
-      "accuracy": 0.4,
-      "gold_in_conformal_set": 0.84,
+      "n": 13,
+      "accuracy": 0.6923,
+      "gold_in_conformal_set": 0.9231,
       "predicted": {
-        "SUPPORT": 11,
-        "CONTRADICT": 20,
-        "NEI": 19
+        "SUPPORT": 0,
+        "CONTRADICT": 9,
+        "NEI": 4
       }
     },
     "noinfo_adjacent": {
-      "n": 67,
-      "accuracy": 0.9403,
-      "gold_in_conformal_set": 0.9701,
+      "n": 22,
+      "accuracy": 0.8636,
+      "gold_in_conformal_set": 0.9545,
       "predicted": {
-        "SUPPORT": 4,
+        "SUPPORT": 3,
         "CONTRADICT": 0,
-        "NEI": 63
+        "NEI": 19
       }
     },
     "numeric": {
-      "n": 15,
-      "accuracy": 0.4,
-      "gold_in_conformal_set": 0.8667,
+      "n": 2,
+      "accuracy": 0.0,
+      "gold_in_conformal_set": 0.5,
       "predicted": {
-        "SUPPORT": 6,
-        "CONTRADICT": 6,
-        "NEI": 3
+        "SUPPORT": 1,
+        "CONTRADICT": 0,
+        "NEI": 1
       }
     },
     "paraphrase": {
-      "n": 27,
-      "accuracy": 0.4074,
-      "gold_in_conformal_set": 0.8889,
+      "n": 22,
+      "accuracy": 0.5,
+      "gold_in_conformal_set": 0.8636,
       "predicted": {
         "SUPPORT": 11,
-        "CONTRADICT": 6,
-        "NEI": 10
+        "CONTRADICT": 2,
+        "NEI": 9
       }
     }
   },
   "sparse_hybrid_on_unedited_rationales": {
-    "SUPPORT": 27,
-    "NEI": 29,
-    "CONTRADICT": 10
+    "SUPPORT": 20,
+    "NEI": 11,
+    "CONTRADICT": 3
   },
-  "elapsed_seconds": 357.4
+  "elapsed_seconds": 559.1
 }

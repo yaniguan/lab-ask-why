@@ -602,12 +602,22 @@ def test_committed_open_benchmarks_json_integrity_baselines_and_negative_control
     assert b["litqa2"]["evaluation_mode"] == "with gold passage"
 
     # Issue #34: verify negative-control false_positive_rate is recorded on ConflictBank and FaithEval
+    # Issue #45: the primary controls are passage-count-matched, so the sparse control FPR is no longer
+    # forced to 0 and is not required to stay below the TPR. The control FPR must come from real scores.
     for ds_id in ("conflictbank", "faitheval_inconsistent"):
         cd = b[ds_id]["conflict_detection"]
         assert "false_positive_rate" in cd
         assert "true_positive_rate" in cd
         assert "balanced_accuracy" in cd
-        assert cd["false_positive_rate"] < cd["true_positive_rate"]
+        assert "negative_control_design" in b[ds_id]
+        for scorer in ("hybrid_bilateral", "neural_nli_bilateral"):
+            m = cd[scorer]
+            assert m["n_nonzero_negative_control_scores"] > 0, f"{ds_id} {scorer} control scores are constant"
+            fixed = m["tpr_at_fixed_control_fpr"]
+            assert fixed["target_fpr"] == pytest.approx(0.05)
+            assert fixed["false_positive_rate"] <= 0.05 + 1e-12
+            sp = m["single_passage_negative_control"]
+            assert sp["n_negative_control"] > 0
 
 
 def test_readme_and_architecture_docs_match_benchmark_json_and_bold_only_winners() -> None:

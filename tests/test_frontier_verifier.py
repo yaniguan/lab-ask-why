@@ -188,6 +188,20 @@ def test_frontier_hybrid_verifier_fit_conformal_sets_and_conflict_duality() -> N
     assert "CONTRADICT" in conflict_pred.conformal_set
     assert conflict_pred.is_contested_conflict is True
 
+    # Issue #45: one passage is split into sentences, so an internal contradiction is scored instead of
+    # returning a constant 0 before any feature is computed.
+    contra_claim = "Aqueous incubation increases aspirin stability."
+    single = " ".join(corpus[40]["abstract"])
+    multi = verifier.score_bilateral_conflict(contra_claim, list(corpus[40]["abstract"]))
+    for passage in (single, "Document 1: " + single):
+        one = verifier.score_bilateral_conflict(contra_claim, [passage])
+        assert one["conflict_score"] > 0.0
+        assert one["conflict_score"] == pytest.approx(multi["conflict_score"], abs=0.15)
+    consistent = verifier.score_bilateral_conflict(
+        contra_claim, ["Buffered pH 6.8 medium increases aspirin stability. Buffering prevents aspirin hydrolysis."]
+    )
+    assert consistent["conflict_score"] < verifier.score_bilateral_conflict(contra_claim, [single])["conflict_score"]
+
     # Empty candidate sentences resolve to NEI cleanly
     empty_pred = verifier.verify_candidate_sentences("Metformin activates AMPK.", [])
     assert empty_pred.predicted_label == "NEI"
@@ -421,3 +435,37 @@ def test_issue_35_36_pure_numpy_vs_scipy_qhat_parity_wilson_ci_and_official_scif
     assert off["abstract_rationales"]["f1"] == pytest.approx(1.0)
     assert off["sentence_selection"]["f1"] == pytest.approx(1.0)
     assert off["sentence_label"]["f1"] == pytest.approx(1.0)
+
+
+def test_count_matched_conflict_controls_and_fixed_fpr_tpr() -> None:
+    bench_mod = _load_script_module("benchmark_open_datasets", "scripts/benchmark_open_datasets.py")
+    text = "A one. B two. C three. D four. E five. F six. G seven."
+    chunks = bench_mod.split_into_agreeing_passages(text, 4)
+    assert len(chunks) == 4 and " ".join(chunks) == text
+    assert bench_mod.split_into_agreeing_passages("Only one sentence.", 4) == []
+    docs = bench_mod.split_into_agreeing_passages("X is A. X is still A.", 2, header="Document: ")
+    assert docs == ["Document: X is A.", "Document: X is still A."]
+
+    neg = [0.0] * 18 + [0.5, 0.9]
+    pos = [0.2, 0.6, 0.95, 0.0]
+    r = bench_mod.tpr_at_fixed_fpr(pos, neg, 0.05)
+    assert r["false_positive_rate"] <= 0.05 and r["threshold"] == pytest.approx(0.5)
+    assert r["true_positive_rate"] == pytest.approx(0.5)
+    m = bench_mod._pack_conflict_control_metrics([True, False], [False, True], [0.9, 0.1], [0.0, 0.3])
+    assert m["n_nonzero_negative_control_scores"] == 1 and "tpr_at_fixed_control_fpr" in m
+
+
+def test_neural_conflict_scorer_is_not_constant_on_single_passage() -> None:
+    from lab_ask_why.neural_verifier import NeuralBiEncoderNliVerifier
+
+    stub = object.__new__(NeuralBiEncoderNliVerifier)
+    stub.conflict_threshold = 0.5
+    stub.encode_queries_cached = lambda texts: np.ones((len(texts), 2))
+    stub.encode_passages_cached = lambda texts, max_length=160: np.ones((len(texts), 2))
+    stub.score_nli_pairs = lambda pairs, max_length=224: np.array(
+        [[0.1, 0.9, 0.0] if " not " in u else [0.9, 0.1, 0.0] for u, _ in pairs]
+    )
+    passage = "Aspirin reduces stroke risk. Aspirin does not reduce stroke risk in a large trial."
+    for text in (passage, "Document 1: " + passage):
+        res = NeuralBiEncoderNliVerifier.score_bilateral_conflict(stub, "Aspirin reduces stroke risk.", [text])
+        assert res["n_units"] == 2 and res["conflict_score"] == pytest.approx(0.9) and res["is_conflict"]

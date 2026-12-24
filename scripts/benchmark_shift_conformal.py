@@ -19,6 +19,12 @@ The verifier's contested-conflict rule (add both stances) is applied to every
 calibrator, as it is to the committed sets. SciFact dev candidate pairs are
 rerun with (c) to check that coverage holds in-domain.
 
+Sets are scored inside each target's label space (#47): SciVer can only be
+``SUPPORT`` or ``CONTRADICT``, so its sets are intersected with those two
+labels and no calibrator calibrates or adds ``NEI`` there. Besides coverage and
+set size, ``all_target_labels_rate`` is the share of sets holding every label
+the target can take (a set that does covers trivially).
+
 Usage::
 
     python scripts/benchmark_shift_conformal.py --output results/shift_conformal_2026.json
@@ -47,6 +53,7 @@ from lab_ask_why.shift_conformal import (  # noqa: E402
     kish_ess,
     nonconformity_scores,
     pooled_weighted_mondrian_set,
+    restrict_to_label_space,
     set_from_thresholds,
     similarity_weights,
     target_mondrian_thresholds,
@@ -57,6 +64,12 @@ ALPHA = 0.10
 TEMPS = (0.05, 0.1, 0.3, 1.0, 3.0)
 PRIMARY_T = 0.1
 BASELINES = {"sciver": (0.738, 2.187), "claimcheck": (0.583, 1.481)}
+TARGET_LABEL_SPACES: dict[str, tuple[str, ...]] = {
+    "sciver": ("SUPPORT", "CONTRADICT"),
+    "claimcheck": STANCE_LABELS,
+    "pubmedqa": STANCE_LABELS,
+}
+VACUOUS_ALL_LABELS_RATE = 0.9
 
 
 def stratified_split(labels: Sequence[str], frac: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
@@ -72,6 +85,12 @@ def stratified_split(labels: Sequence[str], frac: float, seed: int) -> tuple[np.
 
 
 def score_sets(sets: Sequence[Sequence[str]], gold: Sequence[str], eval_labels: Sequence[str]) -> dict[str, Any]:
+    """Coverage and set size inside the target label space ``eval_labels``.
+
+    Each set is first intersected with ``eval_labels``. ``all_target_labels_rate``
+    is the share of sets that contain every label in ``eval_labels``.
+    """
+    sets = [restrict_to_label_space(s, eval_labels) for s in sets]
     cov = np.array([g in s for g, s in zip(gold, sets)], dtype=bool)
     sizes = np.array([len(s) for s in sets], dtype=float)
     by = {}
@@ -81,12 +100,14 @@ def score_sets(sets: Sequence[Sequence[str]], gold: Sequence[str], eval_labels: 
     lo, hi = wilson_score_interval(int(cov.sum()), int(cov.size))
     return {"n": int(cov.size), "coverage": float(cov.mean()), "wilson_95_ci": [float(lo), float(hi)],
             "coverage_by_class": by, "avg_set_size": float(sizes.mean()),
-            "singleton_rate": float(np.mean(sizes == 1))}
+            "singleton_rate": float(np.mean(sizes == 1)),
+            "all_target_labels_rate": float(np.mean(sizes == len(set(eval_labels)))),
+            "empty_set_rate": float(np.mean(sizes == 0))}
 
 
 def mean_dicts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {"n_eval_per_split": rows[0]["n"]}
-    for k in ("coverage", "avg_set_size", "singleton_rate"):
+    for k in ("coverage", "avg_set_size", "singleton_rate", "all_target_labels_rate", "empty_set_rate"):
         v = np.array([r[k] for r in rows])
         out[k] = round(float(v.mean()), 4)
         out[k + "_std"] = round(float(v.std()), 4)
@@ -98,31 +119,35 @@ def mean_dicts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def similarity_sets(probs, conflict, test_emb, cal_emb, cal_scores, cal_labels, T):
+def similarity_sets(probs, conflict, test_emb, cal_emb, cal_scores, cal_labels, T, label_space=STANCE_LABELS):
     sets, ess = [], []
     for i in range(len(probs)):
         w, tw = similarity_weights(test_emb[i], cal_emb, temperature=T)
-        s, e = weighted_mondrian_set(probs[i], cal_scores, cal_labels, w, ALPHA, test_weight=tw)
+        s, e = weighted_mondrian_set(probs[i], cal_scores, cal_labels, w, ALPHA, test_weight=tw,
+                                     label_space=label_space)
         sets.append(apply_conflict_override(s, conflict[i]))
         ess.append(min(e.values()))
     return sets, float(np.mean(ess))
 
 
 def run_target(name, items, verifier, cal, cal_emb, cal_scores, n_splits, eval_labels):
+    """``eval_labels`` is the target label space: nothing outside it is calibrated, added or scored."""
     probs = np.array([it["probs"] for it in items])
     gold = [it["label"] for it in items]
     conflict = [bool(it["is_contested_conflict"]) for it in items]
     emb = verifier.sent_svd.embed([it["claim"] for it in items])
     per: dict[str, list[dict[str, Any]]] = {}
-    sim_cache = {T: similarity_sets(probs, conflict, emb, cal_emb, cal_scores, cal["labels"], T) for T in TEMPS}
+    sim_cache = {T: similarity_sets(probs, conflict, emb, cal_emb, cal_scores, cal["labels"], T, eval_labels)
+                 for T in TEMPS}
     for seed in range(n_splits):
         t_idx, e_idx = stratified_split(gold, 0.2, seed)
         g_e = [gold[i] for i in e_idx]
         rows: dict[str, dict[str, Any]] = {}
         rows["a_committed"] = score_sets([items[i]["conformal_set"] for i in e_idx], g_e, eval_labels)
-        thr_b = target_mondrian_thresholds(probs[t_idx], [gold[i] for i in t_idx], ALPHA)
+        thr_b = target_mondrian_thresholds(probs[t_idx], [gold[i] for i in t_idx], ALPHA, label_space=eval_labels)
         rows["b_target_only"] = score_sets(
-            [apply_conflict_override(set_from_thresholds(probs[i], thr_b), conflict[i]) for i in e_idx], g_e, eval_labels)
+            [apply_conflict_override(set_from_thresholds(probs[i], thr_b, label_space=eval_labels), conflict[i])
+             for i in e_idx], g_e, eval_labels)
         for T in TEMPS:
             sets_all, ess_all = sim_cache[T]
             r = score_sets([sets_all[i] for i in e_idx], g_e, eval_labels)
@@ -132,7 +157,7 @@ def run_target(name, items, verifier, cal, cal_emb, cal_scores, n_splits, eval_l
         d_sets, d_ess = [], []
         for i in e_idx:
             s, e = pooled_weighted_mondrian_set(probs[i], cal_scores, cal["labels"], tgt_scores,
-                                                [gold[j] for j in t_idx], ALPHA)
+                                                [gold[j] for j in t_idx], ALPHA, label_space=eval_labels)
             d_sets.append(apply_conflict_override(s, conflict[i]))
             d_ess.append(min(e[c] for c in eval_labels))
         r = score_sets(d_sets, g_e, eval_labels)
@@ -158,19 +183,22 @@ def scifact_dev_records(verifier, dev_claims) -> list[dict[str, Any]]:
     return recs
 
 
-def decide(out: dict[str, Any], vacuous_size: float = 2.9) -> dict[str, Any]:
-    """Success and kill rules from issue #40.
+def decide(out: dict[str, Any], vacuous_rate: float = VACUOUS_ALL_LABELS_RATE) -> dict[str, Any]:
+    """Success and kill rules from issues #40 and #47.
 
-    A similarity variant whose mean set size is at least ``vacuous_size``
-    (nearly every set holds all three labels) covers trivially, so it is not
-    counted as a coverage gain.
+    A variant whose sets hold every label the target can take at least
+    ``vacuous_rate`` of the time covers trivially, so it is not counted as a
+    coverage gain. Issue #47: target-only recalibration is useful on SciVer only
+    at >= 0.88 coverage with ``all_target_labels_rate`` <= 0.6; if its SciVer
+    sets hold both labels >= 80% of the time at >= 0.88 coverage, the sparse
+    stance head carries no usable set-valued signal there.
     """
     tg = out["targets"]
     dev = out["scifact_dev_candidate_pairs"]
     c_keys = [k for k in tg["sciver"] if k.startswith("c_similarity_T")]
 
     def nonvacuous(key: str) -> bool:
-        return all(tg[n][key]["avg_set_size"] < vacuous_size for n in ("sciver", "claimcheck"))
+        return all(tg[n][key]["all_target_labels_rate"] < vacuous_rate for n in ("sciver", "claimcheck"))
 
     def passes(key: str) -> bool:
         dev_key = key if key in dev else f"c_similarity_T{PRIMARY_T}"
@@ -187,14 +215,24 @@ def decide(out: dict[str, Any], vacuous_size: float = 2.9) -> dict[str, Any]:
     b_vs_d = all(abs(tg[n]["b_target_only"]["coverage"] - tg[n]["d_pooled"]["coverage"]) <= 0.02
                  and abs(tg[n]["b_target_only"]["avg_set_size"] - tg[n]["d_pooled"]["avg_set_size"]) <= 0.05
                  for n in ("sciver", "claimcheck"))
+    b_sv = tg["sciver"]["b_target_only"]
+    b_useful = bool(b_sv["coverage"] >= 0.88 and b_sv["all_target_labels_rate"] <= 0.6)
+    no_set_signal = bool(b_sv["coverage"] >= 0.88 and b_sv["all_target_labels_rate"] >= 0.8)
     return {
-        "vacuous_set_size_cutoff": vacuous_size,
+        "vacuous_all_target_labels_rate_cutoff": vacuous_rate,
+        "vacuous_variants": {n: [k for k in tg[n] if isinstance(tg[n][k], dict)
+                                 and tg[n][k]["all_target_labels_rate"] >= vacuous_rate] for n in tg},
         "vacuous_similarity_variants": [k for k in c_keys if not nonvacuous(k)],
         "success_by_variant": {k: passes(k) for k in (*c_keys, "d_pooled")},
         "best_nonvacuous_sciver_gain_c_over_0_738": round(best_gain, 4),
         "kill_c_gain_below_0_05": bool(best_gain < 0.05),
         "kill_b_matches_d": bool(b_vs_d),
         "kill_weighting_path": bool(best_gain < 0.05 or b_vs_d),
+        "sciver_b_target_only_coverage": b_sv["coverage"],
+        "sciver_b_target_only_all_target_labels_rate": b_sv["all_target_labels_rate"],
+        "target_only_useful_on_sciver": b_useful,
+        "sparse_head_no_set_signal_on_sciver": no_set_signal,
+        "stop_transfer_conformal_on_sparse_head": no_set_signal,
     }
 
 
@@ -222,12 +260,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     cal_scores = nonconformity_scores(cal["probs"], cal["labels"])
     cal_emb = verifier.sent_svd.embed(cal["claims"])
     out: dict[str, Any] = {
-        "issue": 40, "alpha": ALPHA, "n_splits": args.splits, "target_slice_fraction": 0.2,
+        "issue": 40, "label_space_fix_issue": 47, "alpha": ALPHA, "n_splits": args.splits, "target_slice_fraction": 0.2,
         "primary_similarity_temperature": PRIMARY_T, "n_source_calibration": int(cal_scores.size),
         "source_calibration_label_counts": {c: int(sum(1 for x in cal["labels"] if x == c)) for c in STANCE_LABELS},
+        "target_label_spaces": {k: list(v) for k, v in TARGET_LABEL_SPACES.items()},
         "targets": {},
     }
-    for name, labs in (("sciver", ("SUPPORT", "CONTRADICT")), ("claimcheck", STANCE_LABELS), ("pubmedqa", STANCE_LABELS)):
+    for name, labs in TARGET_LABEL_SPACES.items():
         items = sink.get(name) or []
         out["targets"][name] = {"n_items": len(items), **run_target(name, items, verifier, cal, cal_emb, cal_scores,
                                                                     args.splits, labs)}
