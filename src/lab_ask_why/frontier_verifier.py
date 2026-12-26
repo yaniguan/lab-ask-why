@@ -40,6 +40,7 @@ except ImportError:  # pragma: no cover - pure-NumPy fallback path
 
 from lab_ask_why.bm25 import BM25, normalize_biomedical_text, tokenize
 from lab_ask_why.data import build_noinfo_pairs, build_pairs
+from lab_ask_why.labbench_adapter import segment_protocol_sentences
 from lab_ask_why.metrics import (
     compute_auroc,
     compute_official_scifact_metrics,
@@ -2475,6 +2476,9 @@ class FrontierHybridVerifier:
                     for s in re.split(r"(?<=[.!?])\s+", line)
                     if s.strip()
                 ]
+            elif len(passages) == 1:
+                # A lone passage is split into sentences so its internal contradictions can be scored.
+                parts = [s.strip() for s in segment_protocol_sentences(p_txt) if s.strip()]
             else:
                 parts = [p_txt]
             for s in parts:

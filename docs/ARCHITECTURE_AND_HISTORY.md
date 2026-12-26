@@ -81,9 +81,9 @@ Zero-shot cross-benchmark evaluation (`data_source = "real_downloaded"`, SHA-256
 | `SciFact` (`real_downloaded`) | `300` (`209` pairs) | `CC-BY-NC-2.0` (`False`) | Oracle `Hit@1` | `0.197` (random) | `0.483` | **`0.660`** | `0.574` | cov `0.917` (size `2.41`, 1-lbl `0.06`; S `0.97` [`0.92`,`0.99`], C `0.89` [`0.79`,`0.95`], N `0.88` [`0.80`,`0.92`]) |
 | `PubMedQA` 3-way (`real_downloaded`) | `1000` (`pqa_labeled`) | `MIT` (`False`) | 3-Way `Accuracy` | `0.552` (always yes) | `0.259` | `0.461` | `0.476` | cov `0.880` (size `2.18`, 1-lbl `0.04`; S `0.97` [`0.95`,`0.98`], C `0.93` [`0.89`,`0.95`], N `0.30` [`0.22`,`0.39`]) |
 | `PubMedQA` binary (`real_downloaded`) | `890` (`yes`/`no`) | `MIT` (`False`) | Binary `Macro-F1` | `0.383` (maj acc `0.620`) | `0.483` | **`0.563`** | `0.474` | `LONG_ANSWER` withheld |
-| `ConflictBank` `CB_qa` (`real_downloaded`) | `200` pos + `200` neg | `CC-BY-SA-4.0` (`False`) | Conflict `Balanced Acc` | `0.500` (constant) | `0.497` | **`0.775`** | `0.525` | Sparse TPR `0.550` / neg-ctrl FPR `0.000` (AUROC `0.975`); Neural TPR `0.645` / FPR `0.595` (AUROC `0.510`) |
+| `ConflictBank` `CB_qa` (`real_downloaded`) | `200` pos + `200` neg | `CC-BY-SA-4.0` (`False`) | Conflict `Balanced Acc` | `0.500` (constant) | `0.497` | `0.413` | **`0.772`** | Sparse TPR `0.550` / neg-ctrl FPR `0.725` (AUROC `0.430`); Neural TPR `0.645` / FPR `0.100` (AUROC `0.816`) |
 | `ConflictBank` pairs (`real_downloaded`) | `346` (`200` self + `146` cross) | `CC-BY-SA-4.0` (`False`) | Stance `Macro-F1` | `0.366` (self-200 acc `0.785`) | `0.364` | `0.474` | **`0.782`** | cov `0.965` (size `2.16`, 1-lbl `0.02`; S `0.99` [`0.97`,`1.00`], C `0.92` [`0.87`,`0.96`]) |
-| `FaithEval-Inconsistent` (`real_downloaded`) | `300` pos + `287` neg | `CC-BY-NC-SA-4.0` (`False`) | Conflict `Balanced Acc` | `0.500` (constant) | `0.466` | **`0.572`** | `0.506` | Sparse TPR `0.143` / neg-ctrl FPR `0.000` (AUROC `0.840`); Neural TPR `0.047` / FPR `0.035` (AUROC `0.472`) |
+| `FaithEval-Inconsistent` (`real_downloaded`) | `300` pos + `280` neg | `CC-BY-NC-SA-4.0` (`False`) | Conflict `Balanced Acc` | `0.500` (constant) | `0.463` | **`0.552`** | `0.516` | Sparse TPR `0.143` / neg-ctrl FPR `0.039` (AUROC `0.716`); Neural TPR `0.047` / FPR `0.014` (AUROC `0.599`) |
 | `CLAIMCHECK` critique IR (`real_downloaded`) | `108` critiques | `NOASSERTION` (`False`) | Critique `Hit@1` | `0.188` (random) | `0.306` | **`0.389`** | `0.324` | Sparse MRR `0.603`, Neural MRR `0.528` |
 | `CLAIMCHECK` stance (`real_downloaded`) | `108` claims | `NOASSERTION` (`False`) | 3-Way `Macro-F1` | `0.228` (maj acc `0.519`) | `0.278` | `0.229` | **`0.377`** | cov `0.583` (size `1.48`, 1-lbl `0.66`; S `0.24` [`0.12`,`0.40`], C `0.33` [`0.16`,`0.56`], N `0.88` [`0.76`,`0.94`]) |
 | `SciVer` (`real_downloaded`) | `1000` claims | `CC-BY-4.0` (`False`) | Stance `Macro-F1` | `0.336` (maj acc `0.505`) | `0.475` | `0.444` | **`0.657`** | cov `0.738` (size `2.19`, 1-lbl `0.16`; S `0.65` [`0.61`,`0.69`], C `0.83` [`0.79`,`0.86`]) |
@@ -108,6 +108,25 @@ Archived receipt from `scripts/train_scifact_gpu.py` (`schema_version = lab-ask-
 | `PubMedQA` 3-Way `Accuracy` | `0.462` +- `0.020` |
 | `ConflictBank` `CB_qa` Conflict `Balanced Acc` | `0.837` +- `0.012` |
 | `ConflictBank` `CB_qa` Negative-Control FPR | `0.010` +- `0.000` |
+
+
+### Shift Conformal Study within Target Label Spaces (`results/shift_conformal_2026.json`, Issue #47)
+
+`scripts/benchmark_shift_conformal.py` now scores every prediction set inside the target's own label space. SciVer has only `SUPPORT` and `CONTRADICT`, so `NEI` is removed from its sets and is not calibrated there. Each variant reports the set size within that label space and `all_target_labels_rate`, the share of sets that contain every label the target can take. A variant counts as vacuous when `all_target_labels_rate >= 0.9`. Means are over 10 splits.
+
+| Target | Variant | Coverage | Avg set size (label space) | Singleton rate | All-target-labels rate |
+|---|---|---:|---:|---:|---:|
+| SciVer | `a_committed` | 0.7375 | 1.4674 | 0.2344 | 0.6165 |
+| SciVer | `b_target_only` | 0.9143 | 1.8458 | 0.1542 | 0.8458 |
+| SciVer | `d_pooled` | 0.8664 | 1.7630 | 0.2370 | 0.7630 |
+| CLAIMCHECK | `b_target_only` | 0.9326 | 2.7140 | 0.0000 | 0.7140 |
+| PubMedQA | `b_target_only` | 0.8979 | 2.7433 | 0.0643 | 0.8075 |
+
+Target-only recalibration reaches 0.9143 coverage on SciVer, but 0.8458 of its sets contain both SciVer labels, above the 0.6 usefulness limit and close to the 0.8 kill threshold. Target-only recalibration is therefore not useful on SciVer, and the receipt records `sparse_head_no_set_signal_on_sciver = true` and `stop_transfer_conformal_on_sparse_head = true`: the sparse stance head carries no usable set-valued signal on SciVer, and the transfer-conformal line should be redone only on the wave 8 GPU verifier's probabilities.
+
+### Synthetic Hard-Negative Label Validity (`results/synthetic_hard_negatives_2026.json`, Issue #46)
+
+`src/lab_ask_why/hard_negatives.py` now emits `CONTRADICT` edits from `numeric`, `direction`, and `negation` only for single-sentence gold rationales, and prefers edits whose changed token is near a claim content token. On SciFact `train_fit`, selected `CONTRADICT` edits whose context still held an unedited gold sentence fell from 194 of 327 (numeric 36/57, direction 69/112, negation 89/158) to 0 of 85 (numeric 0/10, direction 0/29, negation 0/46). Edits whose changed token is not near a claim content token fell from 138 of 327 (numeric 31, direction 47, negation 60) to 2 of 85 (both `negation`). 150 multi-sentence rationales no longer produce `CONTRADICT` edits. The GPU ablation over `--synthetic-negative-ratio` 0 / 0.5 / 1.0 has not been run.
 
 ---
 

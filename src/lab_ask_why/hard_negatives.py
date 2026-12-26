@@ -10,6 +10,12 @@ of MiniCheck (arXiv:2404.10774):
   entity from another training rationale. The result no longer speaks about
   the claim's entity, so it is labeled ``NEI`` rather than ``CONTRADICT``.
 
+``CONTRADICT`` edits (numeric, direction, negation) are only made when the
+claim's rationale in that abstract is a single sentence, so no unedited gold
+sentence is left in the context to keep supporting the claim, and only at an
+edit site within ``ANCHOR_WINDOW`` tokens of a (crudely stemmed) claim content
+token, so a clause the claim does not talk about is never flipped (#46).
+
 Edits are balanced by label-preserving controls in equal number: synonym
 paraphrases of the gold rationale (``SUPPORT``) and topic-adjacent
 non-rationale sentences from the same abstract (``NEI``).
@@ -22,6 +28,7 @@ eval-only corpus. The output is fully determined by the inputs and ``seed``.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -59,6 +66,125 @@ _PARA_RE = re.compile(r"\b(" + "|".join(sorted(map(re.escape, PARAPHRASES), key=
 
 EDIT_TYPES: tuple[str, ...] = ("numeric", "direction", "negation", "entity_swap")
 EDIT_LABEL = {"numeric": "CONTRADICT", "direction": "CONTRADICT", "negation": "CONTRADICT", "entity_swap": "NEI"}
+CONTRADICT_KINDS: tuple[str, ...] = tuple(k for k in EDIT_TYPES if EDIT_LABEL[k] == "CONTRADICT")
+ANCHOR_WINDOW = 4
+
+_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+_STOPWORDS = frozenset([
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "but",
+    "if",
+    "of",
+    "in",
+    "on",
+    "at",
+    "to",
+    "for",
+    "from",
+    "by",
+    "with",
+    "without",
+    "as",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "do",
+    "does",
+    "did",
+    "not",
+    "no",
+    "can",
+    "could",
+    "may",
+    "might",
+    "has",
+    "have",
+    "had",
+    "will",
+    "would",
+    "should",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+    "their",
+    "there",
+    "than",
+    "then",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "what",
+    "when",
+    "where",
+    "while",
+    "also",
+    "both",
+    "either",
+    "neither",
+    "each",
+    "such",
+    "into",
+    "onto",
+    "over",
+    "under",
+    "between",
+    "among",
+    "after",
+    "before",
+    "during",
+    "via",
+    "per",
+    "vs",
+    "versus",
+])
+_SUFFIXES = ("ations", "ation", "ments", "ment", "ities", "ity", "ness", "ingly", "ing", "edly", "ed", "ies", "es",
+             "s", "ly")
+
+
+def _stem(token: str) -> str:
+    t = token.lower()
+    for suf in _SUFFIXES:
+        if t.endswith(suf) and len(t) - len(suf) >= 4:
+            t = t[: -len(suf)]
+            break
+    return t[:6]
+
+
+def claim_stems(claim: str) -> frozenset[str]:
+    """Crude stems of the claim's content tokens (stopwords and tokens under 3 characters dropped)."""
+    return frozenset(
+        _stem(t) for t in _TOKEN_RE.findall(claim or "") if len(t) >= 3 and t.lower() not in _STOPWORDS
+    )
+
+
+def is_anchored(sentence: str, start: int, end: int, stems: frozenset[str], window: int = ANCHOR_WINDOW) -> bool:
+    """True when a token within ``window`` tokens of ``sentence[start:end]`` shares a stem with ``stems``."""
+    toks = list(_TOKEN_RE.finditer(sentence))
+    hit = [i for i, m in enumerate(toks) if m.end() > start and m.start() < max(end, start + 1)]
+    if not hit:
+        hit = [sum(1 for m in toks if m.end() <= start)]
+    lo, hi = max(0, hit[0] - window), min(len(toks), hit[-1] + window + 1)
+    return any(
+        _stem(m.group(0)) in stems
+        for m in toks[lo:hi]
+        if len(m.group(0)) >= 3 and m.group(0).lower() not in _STOPWORDS
+    )
+
+
+def _anchor_ok(sentence: str, start: int, end: int, claim: str | None, window: int) -> bool:
+    return claim is None or is_anchored(sentence, start, end, claim_stems(claim), window)
 
 
 def _match_case(src: str, repl: str) -> str:
@@ -83,15 +209,24 @@ _QUANTITY_NEXT = re.compile(
     r"studies|trials|events|deaths|genes|sites|per)\b",
     re.IGNORECASE,
 )
+# Numbers that set a condition rather than report a finding: time points ("at 12 weeks", "5 h before")
+# and interval levels ("95% CI").
+_TIME_NEXT = re.compile(r"\s*(?:-\s*)?(?:h|hr|hours?|min|minutes?|days?|weeks?|months?|years?)\b", re.IGNORECASE)
+_CI_NEXT = re.compile(r"\s*(?:CI|confidence|credible|prediction interval)\b", re.IGNORECASE)
+# "more than 500 hours" is a bound on a quantity, not a direction of effect.
+_QUANTIFIER_NEXT = re.compile(r"\s+than\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten|half)", re.IGNORECASE)
 _SWAP_ENTITY_RE = re.compile(r"^[A-Z][A-Za-z0-9-]*[A-Z0-9][A-Za-z0-9-]*$")
 
 
-def numeric_edit(sentence: str) -> str | None:
+def numeric_edit(sentence: str, claim: str | None = None, *, window: int = ANCHOR_WINDOW) -> str | None:
     """Change the first standalone numeric literal.
 
     Only quantities are edited (percentages, decimals, or numbers followed by
     a unit or count noun). Skips p-value-like decimals in (0, 1), years, and
-    numbers that name something (``type 1``, ``stage 2``, ``day 3``...).
+    numbers that name something (``type 1``, ``stage 2``, ``day 3``...),
+    time points (``12 weeks``, ``5 h``) and interval levels (``95% CI``). With
+    ``claim``, only numbers within ``window`` tokens of a claim content token
+    are edited.
     """
     for m in _NUM_RE.finditer(sentence):
         raw, pct = m.group(1), m.group(2)
@@ -99,6 +234,8 @@ def numeric_edit(sentence: str) -> str | None:
             continue
         # Only quantities: a percentage, a decimal, or a number followed by a unit or count noun.
         if not (pct or "." in raw or _QUANTITY_NEXT.match(sentence, m.end(2))):
+            continue
+        if _TIME_NEXT.match(sentence, m.end(2)) or _CI_NEXT.match(sentence, m.end(2)):
             continue
         v = float(raw)
         if 0.0 < v < 1.0 or (not pct and "." not in raw and 1900 <= v <= 2100):
@@ -109,29 +246,32 @@ def numeric_edit(sentence: str) -> str | None:
         else:
             iv = int(raw)
             new = str(iv * 3 + 1 if iv < 10 else max(1, iv // 3))
-        if new == raw:
+        if new == raw or not _anchor_ok(sentence, m.start(1), m.end(1), claim, window):
             continue
         return sentence[: m.start(1)] + new + sentence[m.end(1):]
     return None
 
 
-def direction_edit(sentence: str) -> str | None:
-    m = _DIR_RE.search(sentence)
-    if not m:
-        return None
-    w = m.group(1)
-    return sentence[: m.start(1)] + _match_case(w, _DIR_ALL[w.lower()]) + sentence[m.end(1):]
+def direction_edit(sentence: str, claim: str | None = None, *, window: int = ANCHOR_WINDOW) -> str | None:
+    """Flip the first direction word (anchored to ``claim`` when given)."""
+    for m in _DIR_RE.finditer(sentence):
+        if _QUANTIFIER_NEXT.match(sentence, m.end(1)) or not _anchor_ok(sentence, m.start(1), m.end(1), claim, window):
+            continue
+        w = m.group(1)
+        return sentence[: m.start(1)] + _match_case(w, _DIR_ALL[w.lower()]) + sentence[m.end(1):]
+    return None
 
 
-def negation_edit(sentence: str) -> str | None:
+def negation_edit(sentence: str, claim: str | None = None, *, window: int = ANCHOR_WINDOW) -> str | None:
+    """Remove the first scoped negation, else negate the first auxiliary (anchored to ``claim`` when given)."""
     for pat, rep in _NEG_REMOVALS:
-        new, n = re.subn(pat, rep, sentence, count=1, flags=re.IGNORECASE)
-        if n:
-            return new
-    m = _AUX_RE.search(sentence)
-    if not m:
-        return None
-    return sentence[: m.end(1)] + " not" + sentence[m.end(1):]
+        for m in re.finditer(pat, sentence, flags=re.IGNORECASE):
+            if _anchor_ok(sentence, m.start(), m.end(), claim, window):
+                return sentence[: m.start()] + m.expand(rep) + sentence[m.end():]
+    for m in _AUX_RE.finditer(sentence):
+        if _anchor_ok(sentence, m.start(1), m.end(1), claim, window):
+            return sentence[: m.end(1)] + " not" + sentence[m.end(1):]
+    return None
 
 
 def paraphrase_control(sentence: str) -> str | None:
@@ -217,18 +357,24 @@ def generate_hard_negatives(
     )
     by_kind: dict[str, list[HardNegativePair]] = {k: [] for k in (*EDIT_TYPES, "paraphrase", "noinfo_adjacent")}
     dropped = Counter()
+    skipped_multi_sentence = 0
     for cid, claim, did, title, sents, gold in rows:
         ctx = [sents[i] for i in gold[:3]]
         claim_ents = entities(claim)
+        # A CONTRADICT label is only valid if no unedited gold sentence is left to support the claim.
+        single_rationale = len(gold) == 1
+        skipped_multi_sentence += int(not single_rationale)
         for kind in (*EDIT_TYPES, "paraphrase"):
+            if kind in CONTRADICT_KINDS and not single_rationale:
+                continue
             for pos, sent in enumerate(ctx):
                 base_ctx = list(ctx)
                 if kind == "numeric":
-                    new = numeric_edit(sent)
+                    new = numeric_edit(sent, claim)
                 elif kind == "direction":
-                    new = direction_edit(sent)
+                    new = direction_edit(sent, claim)
                 elif kind == "negation":
-                    new = negation_edit(sent)
+                    new = negation_edit(sent, claim)
                 elif kind == "paraphrase":
                     new = paraphrase_control(sent)
                 else:
@@ -284,6 +430,8 @@ def generate_hard_negatives(
         "selected_by_kind": dict(Counter(p.kind for p in pairs)),
         "selected_by_label": dict(Counter(p.label for p in pairs)),
         "dropped_for_forbidden_entities": dict(dropped),
+        "multi_sentence_rationales_without_contradict_edits": skipped_multi_sentence,
+        "contradict_label_audit": audit_contradict_labels(pairs, claims, corpus),
         "n_forbidden_entities": len(forbidden),
         "n_edits": len(edits),
         "n_controls": len(controls),
@@ -291,14 +439,45 @@ def generate_hard_negatives(
     return HardNegativeSet(pairs, stats)
 
 
+def audit_contradict_labels(
+    pairs: Sequence[HardNegativePair],
+    claims: Sequence[Mapping[str, Any]],
+    corpus: Mapping[Any, Mapping[str, Any]],
+    *,
+    window: int = ANCHOR_WINDOW,
+) -> dict[str, dict[str, int]]:
+    """Per CONTRADICT kind: how many edits leave an unedited gold sentence in the context, and how many
+    edit sites have no claim content token (stemmed) within ``window`` tokens."""
+    gold_by_pair = {
+        (cid, did): {sents[i] for i in gold} for cid, _, did, _, sents, gold in _gold_support_rationales(claims, corpus)
+    }
+    out: dict[str, dict[str, int]] = {}
+    for p in pairs:
+        if p.label != "CONTRADICT":
+            continue
+        row = out.setdefault(p.kind, {"n": 0, "unedited_gold_sentence_in_context": 0, "edit_not_near_claim": 0})
+        row["n"] += 1
+        gold_texts = gold_by_pair.get((p.claim_id, p.doc_id), set())
+        row["unedited_gold_sentence_in_context"] += int(any(s in gold_texts for s in p.sentences))
+        start = len(os.path.commonprefix([p.original, p.edited]))
+        end = start + max(1, len(p.original) - start - len(os.path.commonprefix([p.original[::-1], p.edited[::-1]])))
+        row["edit_not_near_claim"] += int(not is_anchored(p.original, start, end, claim_stems(p.claim), window))
+    return out
+
+
 __all__ = [
+    "ANCHOR_WINDOW",
+    "CONTRADICT_KINDS",
     "DIRECTION_PAIRS",
     "EDIT_TYPES",
     "HardNegativePair",
     "HardNegativeSet",
+    "audit_contradict_labels",
+    "claim_stems",
     "direction_edit",
     "entities",
     "generate_hard_negatives",
+    "is_anchored",
     "negation_edit",
     "numeric_edit",
     "paraphrase_control",

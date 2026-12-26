@@ -14,6 +14,10 @@ calibrators that work on the same ``1 - p(label)`` nonconformity scores:
 
 :func:`kish_ess` gives the effective calibration sample size behind a
 weighted quantile; :func:`shift_flag` turns it into an abstention signal.
+
+Every calibrator takes an optional ``label_space``: the labels the target can
+actually take (``("SUPPORT", "CONTRADICT")`` on SciVer). Labels outside it are
+never calibrated and never enter a set.
 """
 
 from __future__ import annotations
@@ -79,16 +83,38 @@ def shift_flag(ess: float, min_ess: float = 30.0) -> bool:
     return bool(ess < float(min_ess))
 
 
+def _space(label_space: Sequence[str] | None) -> tuple[str, ...]:
+    if label_space is None:
+        return STANCE_LABELS
+    space = tuple(lab for lab in STANCE_LABELS if lab in set(label_space))
+    if not space or len(space) != len(set(label_space)):
+        raise ValueError(f"label_space must be a non-empty subset of {STANCE_LABELS}")
+    return space
+
+
+def restrict_to_label_space(pset: Sequence[str], label_space: Sequence[str] | None) -> list[str]:
+    """Drop labels the target cannot take (may leave the set empty)."""
+    space = _space(label_space)
+    return [lab for lab in space if lab in pset]
+
+
 def set_from_thresholds(
     probs: Sequence[float] | np.ndarray,
     thresholds: Mapping[str, float],
     *,
     labels: Sequence[str] = STANCE_LABELS,
+    label_space: Sequence[str] | None = None,
 ) -> list[str]:
-    """Labels whose ``1 - p`` is within the per-class threshold (never empty)."""
+    """Labels in ``label_space`` whose ``1 - p`` is within the per-class threshold (never empty).
+
+    ``labels`` names the columns of ``probs``; the fallback for an empty set is
+    the most probable label inside ``label_space``.
+    """
     p = np.asarray(probs, dtype=np.float64)
-    out = [lab for i, lab in enumerate(labels) if 1.0 - float(p[i]) <= float(thresholds[lab]) + 1e-12]
-    return out or [labels[int(np.argmax(p))]]
+    space = _space(label_space)
+    cols = [i for i, lab in enumerate(labels) if lab in space]
+    out = [labels[i] for i in cols if 1.0 - float(p[i]) <= float(thresholds[labels[i]]) + 1e-12]
+    return out or [labels[max(cols, key=lambda i: float(p[i]))]]
 
 
 def mondrian_thresholds(
@@ -99,21 +125,25 @@ def mondrian_thresholds(
     weights: np.ndarray | None = None,
     test_weight: float | None = None,
     min_per_class: int = 5,
+    label_space: Sequence[str] | None = None,
 ) -> tuple[dict[str, float], dict[str, float]]:
     """Per-class (weighted) conformal thresholds and per-class Kish ESS.
 
     Unweighted: ``test_weight`` defaults to 1, the usual ``n + 1`` correction.
     Classes with fewer than ``min_per_class`` points fall back to the pooled
-    threshold.
+    threshold. Only classes in ``label_space`` are calibrated, and only their
+    points enter the pooled threshold.
     """
+    space = _space(label_space)
     s = np.asarray(scores, dtype=np.float64)
     lab = np.asarray(list(labels))
     w = np.ones_like(s) if weights is None else np.asarray(weights, dtype=np.float64)
     tw = 1.0 if test_weight is None else float(test_weight)
-    pooled = weighted_quantile(s, w, alpha, test_weight=tw)
+    in_space = np.isin(lab, list(space))
+    pooled = weighted_quantile(s[in_space], w[in_space], alpha, test_weight=tw)
     thr: dict[str, float] = {}
     ess: dict[str, float] = {}
-    for c in STANCE_LABELS:
+    for c in space:
         m = lab == c
         ess[c] = kish_ess(w[m])
         thr[c] = weighted_quantile(s[m], w[m], alpha, test_weight=tw) if int(m.sum()) >= min_per_class else pooled
@@ -121,10 +151,16 @@ def mondrian_thresholds(
 
 
 def target_mondrian_thresholds(
-    target_probs: np.ndarray, target_labels: Sequence[str], alpha: float
+    target_probs: np.ndarray,
+    target_labels: Sequence[str],
+    alpha: float,
+    *,
+    label_space: Sequence[str] | None = None,
 ) -> dict[str, float]:
     """Calibrator (b): plain Mondrian split conformal on the target slice."""
-    return mondrian_thresholds(nonconformity_scores(target_probs, target_labels), target_labels, alpha)[0]
+    return mondrian_thresholds(
+        nonconformity_scores(target_probs, target_labels), target_labels, alpha, label_space=label_space
+    )[0]
 
 
 def similarity_weights(
@@ -150,10 +186,13 @@ def weighted_mondrian_set(
     *,
     test_weight: float = 1.0,
     labels: Sequence[str] = STANCE_LABELS,
+    label_space: Sequence[str] | None = None,
 ) -> tuple[list[str], dict[str, float]]:
     """Calibrator (c): per-class weighted quantiles for one test point."""
-    thr, ess = mondrian_thresholds(cal_scores, cal_labels, alpha, weights=cal_weights, test_weight=test_weight)
-    return set_from_thresholds(probs, thr, labels=labels), ess
+    thr, ess = mondrian_thresholds(
+        cal_scores, cal_labels, alpha, weights=cal_weights, test_weight=test_weight, label_space=label_space
+    )
+    return set_from_thresholds(probs, thr, labels=labels, label_space=label_space), ess
 
 
 def pooled_weighted_mondrian_set(
@@ -167,6 +206,7 @@ def pooled_weighted_mondrian_set(
     source_mass: float = 1.0,
     src_weights: np.ndarray | None = None,
     labels: Sequence[str] = STANCE_LABELS,
+    label_space: Sequence[str] | None = None,
 ) -> tuple[list[str], dict[str, float]]:
     """Calibrator (d): pooled source + target weighted Mondrian set.
 
@@ -187,8 +227,8 @@ def pooled_weighted_mondrian_set(
     scores = np.concatenate([np.asarray(src_scores, float), np.asarray(tgt_scores, float)])
     labs = [*s_lab.tolist(), *t_lab.tolist()]
     w = np.concatenate([w_src, np.ones(len(t_lab))])
-    thr, ess = mondrian_thresholds(scores, labs, alpha, weights=w, test_weight=1.0)
-    return set_from_thresholds(probs, thr, labels=labels), ess
+    thr, ess = mondrian_thresholds(scores, labs, alpha, weights=w, test_weight=1.0, label_space=label_space)
+    return set_from_thresholds(probs, thr, labels=labels, label_space=label_space), ess
 
 
 def apply_conflict_override(pset: Sequence[str], is_conflict: bool) -> list[str]:
@@ -208,6 +248,7 @@ __all__ = [
     "mondrian_thresholds",
     "nonconformity_scores",
     "pooled_weighted_mondrian_set",
+    "restrict_to_label_space",
     "set_from_thresholds",
     "shift_flag",
     "similarity_weights",
